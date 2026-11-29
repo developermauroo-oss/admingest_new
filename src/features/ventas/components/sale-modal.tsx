@@ -19,6 +19,8 @@ import {
 import type { IconDefinition } from "@fortawesome/fontawesome-svg-core";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { useMemo, useRef, useState } from "react";
+import { ActionMessage } from "@/components/ui/action-message";
+import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { ScPlusPicker } from "@/features/ventas/components/sc-plus-picker";
 import type {
@@ -73,6 +75,31 @@ function paymentMeta(code: string): {
   }
 }
 
+// Abreviaturas por código de método; agrega aquí las de tus métodos (EIP, TI, POWER, SF+...).
+const METHOD_ABBREVIATIONS: Record<string, string> = {
+  efectivo: "Efec.",
+  tarjeta: "Tarj.",
+  transferencia: "Transf.",
+};
+
+function methodShortName(method: { code: string; name: string }) {
+  const mapped = METHOD_ABBREVIATIONS[method.code];
+  if (mapped) return mapped;
+
+  const name = method.name.trim();
+  if (name.length <= 8) return name;
+
+  const words = name.split(/\s+/).filter(Boolean);
+  if (words.length > 1) {
+    return words
+      .map((word) => word[0])
+      .join("")
+      .toUpperCase()
+      .slice(0, 5);
+  }
+  return name.slice(0, 7) + ".";
+}
+
 function money(value: number) {
   return new Intl.NumberFormat("es-PE", {
     style: "currency",
@@ -100,11 +127,14 @@ async function postJson(path: string, body: unknown) {
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
-  const payload = (await response.json()) as { message?: string };
+  const payload = (await response.json()) as { message?: string; warning?: "stock" };
 
   if (!response.ok) {
-    throw new Error(payload.message ?? "No se pudo registrar la venta.");
+    const message = payload.message ?? "No se pudo registrar la venta.";
+    if (payload.warning === "stock") return message;
+    throw new Error(message);
   }
+  return null;
 }
 
 function SectionTitle({
@@ -115,7 +145,7 @@ function SectionTitle({
   aside?: React.ReactNode;
 }) {
   return (
-    <div className="mb-3 flex items-center justify-between gap-3">
+    <div className="mb-2 flex items-center justify-between gap-3">
       <h3 className="text-sm font-semibold text-slate-800">{children}</h3>
       {aside}
     </div>
@@ -141,13 +171,20 @@ export function SaleModal({
 }) {
   const itemKey = useRef(1);
   const paymentKey = useRef(1);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState("");
   const [scPlusOpen, setScPlusOpen] = useState(false);
   const [items, setItems] = useState<DraftItem[]>([]);
   const [payments, setPayments] = useState<DraftPayment[]>([]);
   const [observation, setObservation] = useState("");
   const [error, setError] = useState("");
+  const [stockNotice, setStockNotice] = useState("");
   const [saving, setSaving] = useState(false);
+
+  function closeStockNotice() {
+    setStockNotice("");
+    searchInputRef.current?.focus();
+  }
 
   const totalCents = useMemo(
     () =>
@@ -241,7 +278,8 @@ export function SaleModal({
     const product = catalog.find((candidate) => candidate.sku === term.toUpperCase());
 
     if (!product) {
-      setError("No se encontró un SKU o IMEI disponible en Stock.");
+      setError("");
+      setStockNotice("No se encontró un SKU o IMEI disponible en Stock.");
       return;
     }
 
@@ -412,7 +450,7 @@ export function SaleModal({
     setSaving(true);
 
     try {
-      await postJson("/api/ventas/registrar", {
+      const stockWarning = await postJson("/api/ventas/registrar", {
         journeyId,
         personId: staff.id,
         items: items.map((item) => ({
@@ -433,6 +471,11 @@ export function SaleModal({
         observation: observation.trim() || undefined,
       });
 
+      if (stockWarning) {
+        setStockNotice(stockWarning);
+        return;
+      }
+
       onSaved();
     } catch (saveError) {
       setError(
@@ -451,32 +494,23 @@ export function SaleModal({
     <>
     <Modal
       open
-      title="Nueva venta"
-      description={"Registrando para: " + staff.name + " · " + formatDate(date)}
+      title={"Nueva venta: " + staff.name + " - " + formatDate(date)}
       onClose={onClose}
-      maxWidthClassName="max-w-5xl"
+      maxWidthClassName="max-w-6xl"
     >
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
-        {/* ───────── Columna principal ───────── */}
-        <div className="min-w-0 space-y-7">
+      <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
+        {/* ───────── Columna principal: carrito ───────── */}
+        <div className="min-w-0">
           <section>
-            <SectionTitle
-              aside={
-                <span className="text-xs tabular-nums text-slate-400">
-                  {items.length} {items.length === 1 ? "producto" : "productos"}
-                </span>
-              }
-            >
-              Productos
-            </SectionTitle>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="relative w-full min-w-0 sm:w-56 sm:flex-none lg:w-60">
+            {/* Buscador y acciones: ocupan todo el ancho de la card del carrito */}
+            <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+              <label className="relative w-full min-w-0 sm:flex-1">
                 <FontAwesomeIcon
                   icon={faQrcode}
                   className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-xs text-slate-400"
                 />
                 <input
+                  ref={searchInputRef}
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
                   onKeyDown={(event) => {
@@ -493,7 +527,7 @@ export function SaleModal({
               <button
                 type="button"
                 onClick={addFromSearch}
-                className="inline-flex h-11 items-center gap-2 rounded-xl bg-slate-900 px-4 text-sm font-medium text-white transition hover:bg-slate-800 active:scale-[0.98]"
+                className="inline-flex h-11 shrink-0 items-center gap-2 rounded-xl bg-slate-900 px-4 text-sm font-medium text-white transition hover:bg-slate-800 active:scale-[0.98]"
               >
                 <FontAwesomeIcon icon={faPlus} className="text-[10px]" />
                 Agregar
@@ -502,7 +536,7 @@ export function SaleModal({
                 type="button"
                 disabled={saving}
                 onClick={() => setScPlusOpen(true)}
-                className="inline-flex h-11 items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-3 text-sm font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex h-11 shrink-0 items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-3 text-sm font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <FontAwesomeIcon icon={faPlus} className="text-[10px]" />
                 Vender SC+
@@ -682,16 +716,16 @@ export function SaleModal({
             </div>
           </section>
 
-          <section>
-            <SectionTitle
-              aside={
-                <span className="text-[11px] tabular-nums text-slate-400">
-                  Saldo: {money(Math.max(remainingCents, 0) / 100)}
-                </span>
-              }
-            >
-              Medios de pago
-            </SectionTitle>
+          {/* Medios de pago: quedan fijos debajo del carrito; al elegir uno, su card aparece en el resumen */}
+          <div className="sticky bottom-0 z-10 mt-4 border-t border-slate-200 bg-white/95 pb-1 pt-3 backdrop-blur">
+            <div className="mb-2 flex items-center justify-between gap-3">
+              <h3 className="text-sm font-semibold text-slate-800">
+                Medios de pago
+              </h3>
+              <span className="text-[11px] tabular-nums text-slate-400">
+                Saldo: {money(Math.max(remainingCents, 0) / 100)}
+              </span>
+            </div>
 
             <div className="flex flex-wrap gap-2">
               {activePaymentMethods.map((method) => {
@@ -727,125 +761,17 @@ export function SaleModal({
               ) : null}
             </div>
 
-            <div className="mt-2 text-[11px] leading-5 text-slate-400">
-              Si editas el primer pago a un monto parcial, al agregar otro método
-              se cargará automáticamente la diferencia. El monto siempre queda
-              editable.
-            </div>
-
-            <div className="mt-3 space-y-2">
-              {payments.map((payment) => {
-                const selected =
-                  activePaymentMethods.find(
-                    (method) => method.code === payment.method,
-                  ) ??
-                  paymentMethods.find(
-                    (method) => method.code === payment.method,
-                  );
-                const meta = paymentMeta(payment.method);
-
-                return (
-                  <div
-                    key={payment.key}
-                    className="grid grid-cols-[36px_minmax(0,1fr)_36px_36px] items-center gap-2 rounded-xl border border-slate-200 bg-white p-2.5 sm:grid-cols-[36px_minmax(0,9rem)_minmax(0,8rem)_minmax(0,1fr)_36px_36px]"
-                  >
-                    <span
-                      className={
-                        "grid size-9 place-items-center rounded-lg " +
-                        meta.tile
-                      }
-                    >
-                      <FontAwesomeIcon icon={meta.icon} className="text-xs" />
-                    </span>
-
-                    <select
-                      value={payment.method}
-                      onChange={(event) =>
-                        updatePayment(payment.key, {
-                          method: event.target.value,
-                        })
-                      }
-                      className="control-input col-span-3 h-9 min-w-0 text-sm sm:col-span-1"
-                    >
-                      {activePaymentMethods.map((method) => (
-                        <option key={method.id} value={method.code}>
-                          {method.name}
-                        </option>
-                      ))}
-                    </select>
-
-                    <div className="relative col-span-4 min-w-0 sm:col-span-1">
-                      <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400">
-                        S/
-                      </span>
-                      <input
-                        type="number"
-                        min="0.01"
-                        step="0.01"
-                        value={payment.amount}
-                        onChange={(event) =>
-                          updatePayment(payment.key, {
-                            amount: event.target.value,
-                          })
-                        }
-                        className="control-input h-9 w-full text-right text-sm tabular-nums"
-                        style={{ paddingLeft: 28 }}
-                      />
-                    </div>
-
-                    <input
-                      value={payment.reference}
-                      onChange={(event) =>
-                        updatePayment(payment.key, {
-                          reference: event.target.value,
-                        })
-                      }
-                      placeholder={
-                        selected?.requiresReference
-                          ? "Referencia"
-                          : "Referencia (opcional)"
-                      }
-                      className="control-input col-span-4 h-9 min-w-0 text-sm sm:col-span-1"
-                    />
-
-                    <button
-                      type="button"
-                      onClick={() => setPaymentToRemaining(payment.key)}
-                      title="Completar con el saldo exacto"
-                      aria-label="Saldo exacto"
-                      className="col-start-3 grid size-9 place-items-center rounded-lg text-slate-400 transition hover:bg-indigo-50 hover:text-indigo-600 sm:col-start-auto"
-                    >
-                      <FontAwesomeIcon icon={faBullseye} className="text-xs" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setPayments((current) =>
-                          current.filter((row) => row.key !== payment.key),
-                        )
-                      }
-                      className="col-start-4 grid size-9 place-items-center rounded-lg text-slate-300 transition hover:bg-rose-50 hover:text-rose-500 sm:col-start-auto"
-                      aria-label="Quitar pago"
-                    >
-                      <FontAwesomeIcon icon={faTrash} className="text-xs" />
-                    </button>
-                  </div>
-                );
-              })}
-
-              {payments.length === 0 ? (
-                <p className="rounded-xl border border-dashed border-slate-200 px-4 py-5 text-center text-xs text-slate-400">
-                  Elige un medio de pago para asignar el saldo.
-                </p>
-              ) : null}
-            </div>
-          </section>
+            <p className="mt-1.5 text-[10px] leading-4 text-slate-400">
+              Si editas el primer pago a un monto parcial, al agregar otro
+              método se cargará automáticamente la diferencia. El monto siempre
+              queda editable.
+            </p>
+          </div>
         </div>
 
-        {/* ───────── Resumen lateral ───────── */}
+        {/* ───────── Resumen lateral con medios de pago ───────── */}
         <aside className="relative z-10 min-w-0 lg:sticky lg:top-0 lg:self-start">
-          <div className="space-y-4 rounded-2xl border border-slate-200 bg-slate-50/60 p-5">
+          <div className="min-w-0 space-y-3 rounded-2xl border border-slate-200 bg-slate-50/60 p-4">
             <div>
               <p className="text-xs text-slate-400">Total de la venta</p>
               <p className="mt-1 text-3xl font-semibold tabular-nums tracking-tight text-slate-900">
@@ -872,7 +798,7 @@ export function SaleModal({
                 />
               </div>
 
-              <dl className="mt-3 space-y-1.5 text-sm">
+              <dl className="mt-2 space-y-1 text-sm">
                 <div className="flex items-center justify-between">
                   <dt className="text-slate-500">Pagado</dt>
                   <dd className="font-medium tabular-nums text-slate-800">
@@ -899,8 +825,139 @@ export function SaleModal({
               </dl>
             </div>
 
+            {/* Medios de pago */}
+            <div className="border-t border-slate-200 pt-3">
+              <SectionTitle>Pagos</SectionTitle>
+
+              <div className="space-y-1.5">
+                {payments.map((payment) => {
+                  const selected =
+                    activePaymentMethods.find(
+                      (method) => method.code === payment.method,
+                    ) ??
+                    paymentMethods.find(
+                      (method) => method.code === payment.method,
+                    );
+                  const meta = paymentMeta(payment.method);
+                  // La referencia solo ocupa espacio si el método la exige o ya tiene texto.
+                  const showReference =
+                    Boolean(selected?.requiresReference) ||
+                    payment.reference.trim() !== "";
+
+                  return (
+                    <div
+                      key={payment.key}
+                      className="min-w-0 rounded-xl border border-slate-200 bg-white p-1.5"
+                    >
+                      <div className="grid grid-cols-[32px_84px_minmax(0,1fr)_32px_32px] items-center gap-1.5">
+                        <span
+                          className={
+                            "grid size-8 shrink-0 place-items-center rounded-lg " +
+                            meta.tile
+                          }
+                        >
+                          <FontAwesomeIcon
+                            icon={meta.icon}
+                            className="text-xs"
+                          />
+                        </span>
+
+                        <select
+                          value={payment.method}
+                          title={selected?.name}
+                          onChange={(event) =>
+                            updatePayment(payment.key, {
+                              method: event.target.value,
+                            })
+                          }
+                          className="control-input h-8 min-w-0 text-xs font-medium"
+                          style={{ width: "100%", paddingLeft: 8, paddingRight: 20 }}
+                        >
+                          {activePaymentMethods.map((method) => (
+                            <option key={method.id} value={method.code}>
+                              {methodShortName(method)}
+                            </option>
+                          ))}
+                        </select>
+
+                        <div className="relative min-w-0">
+                          <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-[11px] text-slate-400">
+                            S/
+                          </span>
+                          <input
+                            type="number"
+                            min="0.01"
+                            step="0.01"
+                            value={payment.amount}
+                            onChange={(event) =>
+                              updatePayment(payment.key, {
+                                amount: event.target.value,
+                              })
+                            }
+                            className="control-input h-8 min-w-0 text-right text-xs tabular-nums"
+                            style={{ width: "100%", paddingLeft: 24, paddingRight: 8 }}
+                          />
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPayments((current) =>
+                              current.filter((row) => row.key !== payment.key),
+                            )
+                          }
+                          className="grid size-8 shrink-0 place-items-center rounded-lg text-slate-300 transition hover:bg-rose-50 hover:text-rose-500"
+                          aria-label="Quitar pago"
+                          title="Quitar pago"
+                        >
+                          <FontAwesomeIcon icon={faTrash} className="text-xs" />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setPaymentToRemaining(payment.key)}
+                          title="Completar con el saldo exacto"
+                          aria-label="Saldo exacto"
+                          className="grid size-8 shrink-0 place-items-center rounded-lg text-slate-400 transition hover:bg-indigo-50 hover:text-indigo-600"
+                        >
+                          <FontAwesomeIcon
+                            icon={faBullseye}
+                            className="text-xs"
+                          />
+                        </button>
+                      </div>
+
+                      {showReference ? (
+                        <input
+                          value={payment.reference}
+                          onChange={(event) =>
+                            updatePayment(payment.key, {
+                              reference: event.target.value,
+                            })
+                          }
+                          placeholder={
+                            selected?.requiresReference
+                              ? "Referencia"
+                              : "Referencia (opcional)"
+                          }
+                          className="control-input mt-1.5 h-8 min-w-0 text-xs"
+                          style={{ width: "100%" }}
+                        />
+                      ) : null}
+                    </div>
+                  );
+                })}
+
+                {payments.length === 0 ? (
+                  <p className="rounded-xl border border-dashed border-slate-200 px-3 py-2.5 text-center text-xs text-slate-400">
+                    Elige un medio de pago debajo del carrito.
+                  </p>
+                ) : null}
+              </div>
+            </div>
+
             <label className="block">
-              <span className="mb-1.5 block text-xs font-medium text-slate-500">
+              <span className="mb-1 block text-xs font-medium text-slate-500">
                 Observación
               </span>
               <textarea
@@ -909,7 +966,7 @@ export function SaleModal({
                 rows={2}
                 maxLength={500}
                 placeholder="Opcional"
-                className="control-input min-h-20 w-full resize-none bg-white py-2 text-sm"
+                className="control-input min-h-14 w-full resize-none bg-white py-1.5 text-sm"
               />
             </label>
 
@@ -980,6 +1037,20 @@ export function SaleModal({
         onAdd={addScPlus}
         onCancel={() => setScPlusOpen(false)}
       />
+    </Modal>
+    <Modal
+      open={Boolean(stockNotice)}
+      role="alertdialog"
+      title="Stock no disponible"
+      onClose={closeStockNotice}
+      maxWidthClassName="max-w-sm"
+    >
+      <ActionMessage state={{ ok: false, message: stockNotice }} tone="warning" />
+      <div className="mt-4 flex justify-end">
+        <Button autoFocus onClick={closeStockNotice}>
+          Revisar productos
+        </Button>
+      </div>
     </Modal>
     </>
   );

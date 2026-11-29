@@ -28,6 +28,8 @@ import type {
   SalesStaffMember,
 } from "@/features/ventas/domain/types";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { distributeSalesQuotas } from "@/features/ventas/domain/daily-allocation";
 
 const MAIN_WAREHOUSE = "KIOSKO MALL IQUITOS - KIO37";
 
@@ -162,6 +164,94 @@ async function loadPeople(supabase: SupabaseClient) {
   return { ok: true as const, people };
 }
 
+type TeamSnapshotRow = {
+  persona_id: string;
+  tienda_id: string | null;
+  nombres: string;
+  apellidos: string;
+  puesto: string;
+  is_active: boolean;
+  puede_vender: boolean;
+  estado_laboral: string;
+};
+
+async function loadPlannedStarts(team: TeamSnapshotRow[], date: string) {
+  const storesByPerson = new Map<string, Set<string>>();
+  for (const person of team) {
+    if (!person.tienda_id || !person.is_active || person.estado_laboral !== "activo") continue;
+    const stores = storesByPerson.get(person.persona_id) ?? new Set<string>();
+    stores.add(person.tienda_id);
+    storesByPerson.set(person.persona_id, stores);
+  }
+
+  const starts = new Map<string, { start: string; end: string }>();
+  if (storesByPerson.size === 0) return starts;
+
+  const storeIds = [...new Set([...storesByPerson.values()].flatMap((stores) => [...stores]))];
+  // El RPC de equipo ya verificó el acceso a cada pareja de persona y tienda.
+  const { data, error } = await createAdminClient()
+    .from("horarios_semanales_detalles")
+    .select("persona_id, hora_ingreso, hora_salida, horarios_semanales!inner(tienda_id)")
+    .eq("fecha", date)
+    .in("persona_id", [...storesByPerson.keys()])
+    .in("horarios_semanales.tienda_id", storeIds)
+    .in("tipo", ["A", "C", "AC", "P"]);
+
+  if (error) {
+    console.error("No se pudo cargar el horario para la apertura de ventas", error.code);
+    return starts;
+  }
+
+  for (const row of data ?? []) {
+    const schedule = Array.isArray(row.horarios_semanales)
+      ? row.horarios_semanales[0]
+      : row.horarios_semanales;
+    if (!schedule || !storesByPerson.get(row.persona_id)?.has(schedule.tienda_id)) continue;
+
+    const time = row.hora_ingreso?.slice(0, 5);
+    const end = row.hora_salida?.slice(0, 5);
+    if (!time || !end || time < "09:00" || time > "19:00") continue;
+
+    const current = starts.get(row.persona_id);
+    if (!current || time < current.start || (time === current.start && end > current.end)) {
+      starts.set(row.persona_id, { start: time, end });
+    }
+  }
+
+  return starts;
+}
+
+async function loadCurrentTeam(supabase: SupabaseClient, date: string) {
+  const { data, error } = await supabase.rpc("current_personal_team_snapshot");
+
+  if (error?.code === "42501") {
+    return { ok: false as const, message: "Tu cuenta necesita acceso activo al equipo para abrir la jornada." };
+  }
+  if (error) {
+    return { ok: false as const, message: "No se pudo cargar el equipo para la jornada de venta." };
+  }
+
+  const people = new Map<string, SalesPersonOption>();
+  const team = (data ?? []) as TeamSnapshotRow[];
+  const plannedStarts = await loadPlannedStarts(team, date);
+  for (const person of team) {
+    people.set(person.persona_id, {
+      id: person.persona_id,
+      name: (person.nombres + " " + person.apellidos).trim(),
+      initials: initials(person.nombres, person.apellidos),
+      role: person.puesto,
+      canSell: person.puede_vender,
+      active: person.is_active,
+      employmentState:
+        person.estado_laboral === "vacaciones" ? "vacaciones" : "activo",
+      plannedStart: plannedStarts.get(person.persona_id)?.start,
+      plannedEnd: plannedStarts.get(person.persona_id)?.end,
+    });
+  }
+
+  return { ok: true as const, people: [...people.values()] };
+}
+
 async function loadCatalog(supabase: SupabaseClient) {
   const [result, priceResult, serviceResult] = await Promise.all([
     supabase
@@ -175,7 +265,7 @@ async function loadCatalog(supabase: SupabaseClient) {
       .select("producto_id, precio_unitario"),
     supabase
       .from("sc_plus_planes")
-      .select("producto_id, sku, cobertura, escala, min_etiqueta, max_etiqueta, vigencia_anios")
+      .select("producto_id, sku, cobertura, escala, min_etiqueta, max_etiqueta, vigencia_anios, precio_tarifa")
       .eq("is_active", true),
   ]);
 
@@ -233,7 +323,7 @@ async function loadCatalog(supabase: SupabaseClient) {
     });
 
   // SC+ no procede del snapshot: es un catálogo de planes, sin stock ni IMEI.
-  // Hasta ejecutar SQL 017 la lista permanecerá vacía, sin romper ventas físicas.
+  // Las tarifas vigentes se cargan con SQL 043.
   const coverageNames: Record<string, string> = {
     TR: "Todo riesgo", ROBO: "Robo", PANTALLA: "Pantalla",
     DANOS: "Pantalla e ingreso de líquidos",
@@ -249,8 +339,8 @@ async function loadCatalog(supabase: SupabaseClient) {
     family: "SC+",
     variant: plan.cobertura,
     reportGroup: "OTROS",
-    price: lastPrices.get(plan.producto_id) ?? 0,
-    basePrice: 0,
+    price: Number(plan.precio_tarifa),
+    basePrice: Number(plan.precio_tarifa),
     lastSalePrice: lastPrices.get(plan.producto_id) ?? null,
     available: 0,
     serials: [],
@@ -285,7 +375,7 @@ async function buildDayData({
       supabase
         .from("jornada_personal")
         .select(
-          "persona_id, disponible, vende_hoy, hora_ingreso_programada, en_turno, inicio_turno",
+          "persona_id, disponible, vende_hoy, hora_ingreso_programada, minutos_pdv, en_turno, inicio_turno",
         )
         .eq("jornada_id", journey.id),
       supabase
@@ -430,15 +520,14 @@ async function buildDayData({
     metricsByPerson.set(sale.promotor_id, current);
   }
 
-  const sellerCount = (shiftResult.data ?? []).filter(
+  const sellers = (shiftResult.data ?? []).filter(
     (shift) => shift.disponible && shift.vende_hoy,
-  ).length;
-
-  const personalTargets = {
-    amt: sellerCount > 0 ? journey.quotas.amt / sellerCount : 0,
-    laminas: sellerCount > 0 ? journey.quotas.laminas / sellerCount : 0,
-    scPlus: sellerCount > 0 ? journey.quotas.scPlus / sellerCount : 0,
-  };
+  );
+  const sellerCount = sellers.length;
+  const personalTargets = distributeSalesQuotas(journey.quotas, sellers.map((shift) => ({
+    id: shift.persona_id,
+    minutesInStore: shift.minutos_pdv,
+  })));
 
   const peopleMap = new Map(people.map((person) => [person.id, person]));
   const staff: SalesStaffMember[] = [];
@@ -448,6 +537,7 @@ async function buildDayData({
 
     const person = peopleMap.get(shift.persona_id);
     if (!person) continue;
+    const target = personalTargets[person.id];
 
     const personSales = confirmedSales.filter(
       (sale) => sale.promotor_id === person.id,
@@ -470,20 +560,21 @@ async function buildDayData({
       scheduledTime: shift.hora_ingreso_programada
         ? String(shift.hora_ingreso_programada).slice(0, 5)
         : null,
+      minutesInStore: shift.minutos_pdv,
       onShift: Boolean(shift.en_turno),
       shiftStartedAt: shift.inicio_turno ?? null,
       salesCount: personSales.length,
       units: personMetrics.units,
       total,
       progress: {
-        amt: metric(personMetrics.amt, shift.vende_hoy ? personalTargets.amt : 0),
+        amt: metric(personMetrics.amt, target?.amt ?? 0),
         laminas: metric(
           personMetrics.laminas,
-          shift.vende_hoy ? personalTargets.laminas : 0,
+          target?.laminas ?? 0,
         ),
         scPlus: metric(
           personMetrics.scPlus,
-          shift.vende_hoy ? personalTargets.scPlus : 0,
+          target?.scPlus ?? 0,
         ),
       },
     });
@@ -553,13 +644,12 @@ async function buildDayData({
 export async function loadCurrentSalesDay(): Promise<SalesDayData> {
   const supabase = await createClient();
   const date = peruDateString();
-  const peopleResult = await loadPeople(supabase);
+  const peopleResult = await loadCurrentTeam(supabase, date);
 
   if (!peopleResult.ok) {
     return {
       schemaReady: false,
-      schemaMessage:
-        "Ventas requiere ejecutar sql/006_ventas_cuotas_equipo_diario.sql.",
+      schemaMessage: peopleResult.message,
       date,
       journey: null,
       blockingOpenDay: null,

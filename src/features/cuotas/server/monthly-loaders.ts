@@ -39,6 +39,7 @@ type CycleRow = {
 };
 
 type MetricRow = {
+  fecha: string;
   promotor_id: string;
   venta_id: string;
   grupo_reporte: string;
@@ -93,6 +94,25 @@ function targetsFromRow(row: CycleRow): MonthlyQuotaTargets {
     arPct: Number(row.cuota_ar_pct),
     ecoPct: Number(row.cuota_eco_pct),
     tradeInUnits: Number(row.cuota_trade_in_unds),
+  };
+}
+
+function scaleTargets(
+  targets: MonthlyQuotaTargets,
+  factor: number,
+): MonthlyQuotaTargets {
+  const scale = (value: number) => Math.round(value * factor * 100) / 100;
+  return {
+    hhpFp: scale(targets.hhpFp),
+    hhpMass: scale(targets.hhpMass),
+    tabs: scale(targets.tabs),
+    acc: scale(targets.acc),
+    amt: scale(targets.amt),
+    scPlus: scale(targets.scPlus),
+    laminas: scale(targets.laminas),
+    arPct: targets.arPct,
+    ecoPct: targets.ecoPct,
+    tradeInUnits: scale(targets.tradeInUnits),
   };
 }
 
@@ -271,6 +291,7 @@ async function loadCycleDetail(
     role: string;
   }>,
   today: string,
+  selectedWeeks: number[] = [],
 ): Promise<MonthlyCycleDetail> {
   const [participantsResult, metricsResult, currentDayResult] = await Promise.all([
     supabase
@@ -293,7 +314,14 @@ async function loadCycleDetail(
     (sum, participant) => sum + participant.days,
     0,
   );
-  const targets = targetsFromRow(row);
+  const validWeeks = selectedWeeks.filter(
+    (week, index, all) =>
+      week >= 1 && week <= row.semanas && all.indexOf(week) === index,
+  );
+  const targets = scaleTargets(
+    targetsFromRow(row),
+    validWeeks.length > 0 ? validWeeks.length / row.semanas : 1,
+  );
   const allocations = distributeMonthlyTargets(
     {
       hhpFp: targets.hhpFp,
@@ -312,7 +340,12 @@ async function loadCycleDetail(
   if (participantsResult.error || currentDayResult.error) {
     throw new Error("No se pudieron consultar las cuotas o la jornada actual.");
   }
-  const metrics = metricsResult;
+  const metrics = validWeeks.length > 0
+    ? metricsResult.filter((metric) => {
+        const day = dateDiffInclusive(row.fecha_inicio, metric.fecha);
+        return validWeeks.includes(Math.ceil(day / 7));
+      })
+    : metricsResult;
   const tradeInSaleIds = await loadTradeInSaleIds(supabase, metrics.map((metric) => metric.venta_id));
   const peopleMap = new Map(allPeople.map((person) => [person.id, person]));
 
@@ -371,7 +404,7 @@ async function loadCycleDetail(
     daysRemaining,
     todayClosed,
     suggestedDaily:
-      status === "activo"
+      status === "activo" && validWeeks.length === 0
         ? suggestedDailyTargets(targets, actuals, daysRemaining)
         : null,
   };
@@ -440,6 +473,7 @@ export async function loadMonthlyQuotaPage(
 
 export async function loadMonthlyTracking(
   selectedCycleId?: string,
+  selectedWeeks: number[] = [],
 ): Promise<MonthlyTrackingData> {
   const supabase = await createClient();
   const today = peruDateString();
@@ -499,6 +533,7 @@ export async function loadMonthlyTracking(
           selectedRow,
           people.allPeople,
           today,
+          selectedWeeks,
         )
       : null,
   };

@@ -37,18 +37,18 @@ export function ScPlusPicker({
       item.scPlusPlan?.coverage === coverage &&
       item.scPlusPlan?.years === years &&
       Number.isFinite(labelPrice) &&
+      labelPrice >= 400 &&
+      labelPrice <= 10000 &&
       Math.ceil(labelPrice) >= item.scPlusPlan.labelMin &&
       Math.ceil(labelPrice) <= item.scPlusPlan.labelMax,
     ),
     [catalog, coverage, years, labelPrice],
   );
   const available = catalog.some((item) => Boolean(item.scPlusPlan));
-  // El último precio cobrado sirve como referencia, no como tarifa fija.
-  // Se sustituirá por el precio configurado para la escala cuando esté cargado.
   const salePriceInput = plan && priceDraft?.sku === plan.sku
     ? priceDraft.value
-    : plan?.lastSalePrice !== null && plan?.lastSalePrice !== undefined
-      ? plan.lastSalePrice.toFixed(2)
+    : plan && plan.basePrice > 0
+      ? plan.basePrice.toFixed(2)
       : "";
 
   function add() {
@@ -76,12 +76,12 @@ export function ScPlusPicker({
   return (
     <section className="space-y-4">
       <p className="text-xs leading-5 text-slate-500">
-        La escala se determina por el precio de etiqueta del equipo. Define el
-        importe SC+ antes de agregar el plan a la venta.
+        El precio de etiqueta del equipo determina la escala. La tarifa SC+ se
+        completa automáticamente según la cobertura y la vigencia.
       </p>
       {!available ? (
         <p className="mt-3 text-xs text-amber-800">
-          Catálogo no disponible. Primero aplica el SQL 017 de SC+ en Supabase.
+          Catálogo SC+ no disponible. Verifica que estén cargados los planes y sus tarifas.
         </p>
       ) : null}
       <div className="grid gap-3 sm:grid-cols-2">
@@ -136,9 +136,9 @@ export function ScPlusPicker({
             placeholder="Ingresa el importe del seguro"
             className="control-input mt-1 h-10 w-full text-sm"
           />
-          {plan?.lastSalePrice !== null && plan?.lastSalePrice !== undefined ? (
+          {plan ? (
             <span className="mt-1 block text-[11px] font-normal text-slate-400">
-              Última venta: S/ {plan.lastSalePrice.toFixed(2)}
+              Tarifa de catálogo: S/ {plan.basePrice.toFixed(2)}
             </span>
           ) : null}
         </label>

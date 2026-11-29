@@ -50,7 +50,7 @@ function allocateInteger(total: number, people: WeightedPerson[]): Allocation {
   return result;
 }
 
-function allocateMoney(total: number, people: WeightedPerson[]): Allocation {
+export function allocateMoney(total: number, people: WeightedPerson[]): Allocation {
   const cents = allocateInteger(Math.round(Math.max(0, total) * 100), people);
 
   return Object.fromEntries(

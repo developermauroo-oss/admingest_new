@@ -38,7 +38,7 @@ export async function POST(request: Request) {
 
   const result = await registerSale(parsed.data);
   return NextResponse.json(
-    result.ok ? result : { message: result.message },
+    result.ok ? result : { message: result.message, warning: result.warning },
     { status: result.ok ? 200 : 409 },
   );
 }

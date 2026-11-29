@@ -25,6 +25,11 @@ function formatDate(value: string) {
   return day && month && year ? day + "/" + month + "/" + year : value;
 }
 
+const cardClass =
+  "rounded-xl border border-slate-200 bg-white p-4 shadow-sm";
+const inputClass =
+  "control-input h-10 disabled:bg-slate-50 disabled:text-slate-400";
+
 export function DailyQuotaView({ data }: { data: DailyQuotaPageData }) {
   const router = useRouter();
   const [amt, setAmt] = useState(
@@ -38,6 +43,10 @@ export function DailyQuotaView({ data }: { data: DailyQuotaPageData }) {
   );
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
+  // Fecha de hoy (Lima), fijada al montar: define qué cuotas siguen siendo editables.
+  const [today] = useState(() =>
+    new Date().toLocaleDateString("en-CA", { timeZone: "America/Lima" }),
+  );
 
   if (!data.schemaReady) {
     return (
@@ -49,7 +58,7 @@ export function DailyQuotaView({ data }: { data: DailyQuotaPageData }) {
 
   const locked = Boolean(data.quota?.locked);
 
-  function useSuggestion() {
+  function applySuggestion() {
     if (!data.suggestion || locked) return;
 
     setAmt(String(data.suggestion.values.amt));
@@ -117,7 +126,7 @@ export function DailyQuotaView({ data }: { data: DailyQuotaPageData }) {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
         <form
           method="get"
@@ -149,194 +158,206 @@ export function DailyQuotaView({ data }: { data: DailyQuotaPageData }) {
         </form>
       </section>
 
-      <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-sm font-semibold text-slate-900">
-              {formatDate(data.date)}
-            </p>
-            <p className="mt-1 text-xs text-slate-400">
-              {locked
-                ? "Cuota aplicada a una jornada. Queda bloqueada para conservar el histórico."
-                : data.quota
-                  ? "Puedes ajustar la cuota mientras el día no haya sido abierto."
-                  : "Todavía no existe una cuota registrada para esta fecha."}
-            </p>
+      {/* Cuota (1/3) + avance de la fecha (2/3) */}
+      <div className="grid gap-4 lg:grid-cols-3">
+        <section className={`${cardClass} flex flex-col`}>
+          <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <p className="text-sm font-semibold text-slate-900">
+                Cuota del {formatDate(data.date)}
+              </p>
+              <p className="mt-0.5 text-xs text-slate-400">
+                {locked
+                  ? "Aplicada a una jornada: queda bloqueada para conservar el histórico."
+                  : data.quota
+                    ? "Editable mientras el día no haya sido abierto."
+                    : "Todavía no hay una cuota registrada para esta fecha."}
+              </p>
+            </div>
+
+            {data.quota ? (
+              <span
+                className={
+                  "shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide " +
+                  (locked
+                    ? "bg-slate-100 text-slate-500"
+                    : "bg-indigo-50 text-indigo-700")
+                }
+              >
+                {locked
+                  ? data.quota.journeyStatus === "cerrada"
+                    ? "Aplicada · día cerrado"
+                    : "Aplicada · día abierto"
+                  : data.quota.origin === "manual"
+                    ? "Manual"
+                    : "Desde apertura"}
+              </span>
+            ) : null}
           </div>
 
-          {data.quota ? (
-            <span
-              className={
-                "rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide " +
-                (locked
-                  ? "bg-slate-100 text-slate-500"
-                  : "bg-indigo-50 text-indigo-700")
-              }
+          {message ? (
+            <div
+              role="status"
+              className="mb-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600"
             >
-              {locked
-                ? data.quota.journeyStatus === "cerrada"
-                  ? "Aplicada · día cerrado"
-                  : "Aplicada · día abierto"
-                : data.quota.origin === "manual"
-                  ? "Manual"
-                  : "Desde apertura"}
-            </span>
+              {message}
+            </div>
           ) : null}
-        </div>
 
-        {message ? (
-          <div className="mb-4 rounded-lg bg-slate-50 px-3 py-2.5 text-xs text-slate-600">
-            {message}
+          <div className="space-y-3">
+            <label className="block">
+              <span className="mb-1.5 block text-xs font-medium text-slate-600">
+                Cuota AMT
+              </span>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                disabled={locked}
+                value={amt}
+                onChange={(event) => setAmt(event.target.value)}
+                placeholder="S/ 0.00"
+                className={inputClass}
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1.5 block text-xs font-medium text-slate-600">
+                Cuota Láminas
+              </span>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                disabled={locked}
+                value={laminas}
+                onChange={(event) => setLaminas(event.target.value)}
+                placeholder="S/ 0.00"
+                className={inputClass}
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1.5 block text-xs font-medium text-slate-600">
+                Cuota SC+
+              </span>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                disabled={locked}
+                value={scPlus}
+                onChange={(event) => setScPlus(event.target.value)}
+                placeholder="S/ 0.00"
+                className={inputClass}
+              />
+            </label>
           </div>
-        ) : null}
 
-        <div className="grid gap-3 md:grid-cols-3">
-          <label>
-            <span className="mb-1.5 block text-xs font-medium text-slate-600">
-              Cuota AMT
-            </span>
-            <input
-              type="number"
-              min="0"
-              step="0.01"
-              disabled={locked}
-              value={amt}
-              onChange={(event) => setAmt(event.target.value)}
-              placeholder="S/ 0.00"
-              className="control-input h-10 disabled:bg-slate-50 disabled:text-slate-400"
-            />
-          </label>
-
-          <label>
-            <span className="mb-1.5 block text-xs font-medium text-slate-600">
-              Cuota Láminas
-            </span>
-            <input
-              type="number"
-              min="0"
-              step="0.01"
-              disabled={locked}
-              value={laminas}
-              onChange={(event) => setLaminas(event.target.value)}
-              placeholder="S/ 0.00"
-              className="control-input h-10 disabled:bg-slate-50 disabled:text-slate-400"
-            />
-          </label>
-
-          <label>
-            <span className="mb-1.5 block text-xs font-medium text-slate-600">
-              Cuota SC+
-            </span>
-            <input
-              type="number"
-              min="0"
-              step="0.01"
-              disabled={locked}
-              value={scPlus}
-              onChange={(event) => setScPlus(event.target.value)}
-              placeholder="S/ 0.00"
-              className="control-input h-10 disabled:bg-slate-50 disabled:text-slate-400"
-            />
-          </label>
-        </div>
-
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={locked || saving}
-            onClick={save}
-            className="h-10 rounded-lg bg-slate-900 px-5 text-sm font-semibold text-white disabled:bg-slate-200 disabled:text-slate-400"
-          >
-            {saving ? "Guardando..." : data.quota ? "Actualizar cuota" : "Guardar cuota"}
-          </button>
-
-          {data.suggestion ? (
+          <div className="mt-4 flex flex-wrap items-center gap-2">
             <button
               type="button"
               disabled={locked || saving}
-              onClick={useSuggestion}
-              className="inline-flex h-10 items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-4 text-sm font-medium text-indigo-700 disabled:opacity-40"
+              onClick={save}
+              className="h-10 min-w-0 flex-1 whitespace-nowrap rounded-lg bg-slate-900 px-5 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400"
             >
-              <FontAwesomeIcon icon={faLightbulb} className="text-xs" />
-              Usar sugerencia
+              {saving
+                ? "Guardando..."
+                : data.quota
+                  ? "Actualizar cuota"
+                  : "Guardar cuota"}
             </button>
-          ) : null}
-        </div>
 
-        {data.suggestion ? (
-          <div className="mt-4 grid gap-3 rounded-xl border border-indigo-100 bg-indigo-50/40 p-3 sm:grid-cols-[1fr_auto_auto_auto] sm:items-center">
-            <div>
+            {data.suggestion ? (
+              <button
+                type="button"
+                disabled={locked || saving}
+                onClick={applySuggestion}
+                className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-indigo-200 bg-indigo-50 px-4 text-sm font-medium text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-40"
+              >
+                <FontAwesomeIcon icon={faLightbulb} className="text-xs" />
+                Usar sugerencia
+              </button>
+            ) : null}
+          </div>
+
+          {data.suggestion ? (
+            <div className="mt-4 rounded-lg border border-indigo-100 bg-indigo-50/40 p-3">
               <p className="text-xs font-semibold text-indigo-800">
                 Cuota sugerida · mes comercial
               </p>
               <p className="mt-0.5 text-[11px] text-indigo-500">
                 {data.suggestion.label}. No se aplica automáticamente.
               </p>
+              <div className="mt-2 grid grid-cols-3 gap-2">
+                {[
+                  ["AMT", data.suggestion.values.amt],
+                  ["Láminas", data.suggestion.values.laminas],
+                  ["SC+", data.suggestion.values.scPlus],
+                ].map(([label, value]) => (
+                  <div
+                    key={String(label)}
+                    className="rounded-md bg-white px-2 py-1.5"
+                  >
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                      {label}
+                    </p>
+                    <p className="mt-0.5 text-xs font-bold tabular-nums text-slate-800">
+                      {money(Number(value))}
+                    </p>
+                  </div>
+                ))}
+              </div>
             </div>
-            <div className="text-xs text-slate-500">
-              AMT{" "}
-              <b className="ml-1 text-slate-800">
-                {money(data.suggestion.values.amt)}
-              </b>
-            </div>
-            <div className="text-xs text-slate-500">
-              Láminas{" "}
-              <b className="ml-1 text-slate-800">
-                {money(data.suggestion.values.laminas)}
-              </b>
-            </div>
-            <div className="text-xs text-slate-500">
-              SC+{" "}
-              <b className="ml-1 text-slate-800">
-                {money(data.suggestion.values.scPlus)}
-              </b>
+          ) : !locked ? (
+            <p className="mt-3 text-xs text-amber-700">
+              No existe una sugerencia para esta fecha. Verifica que esté
+              dentro de un mes comercial con su cuota mensual registrada.
+            </p>
+          ) : null}
+        </section>
+
+        <section className={`${cardClass} flex flex-col lg:col-span-2`}>
+          <div className="mb-3">
+            <p className="text-sm font-semibold text-slate-900">
+              Avance de la fecha
+            </p>
+            <p className="mt-0.5 text-xs text-slate-400">
+              Se actualiza con las ventas confirmadas de la jornada.
+            </p>
+          </div>
+
+          <div className="flex flex-1 flex-col justify-evenly gap-5">
+            <SalesProgressBar
+              label="AMT"
+              icon={faCoins}
+              progress={data.progress.amt}
+              kind="money"
+            />
+
+            <div className="grid gap-5 md:grid-cols-2">
+              <SalesProgressBar
+                label="Láminas"
+                icon={faLayerGroup}
+                progress={data.progress.laminas}
+                kind="money"
+              />
+              <SalesProgressBar
+                label="SC+"
+                icon={faShieldHalved}
+                progress={data.progress.scPlus}
+                kind="money"
+              />
             </div>
           </div>
-        ) : !locked ? (
-          <p className="mt-3 text-xs text-amber-700">
-            No existe una sugerencia para esta fecha. Verifica que esté dentro
-            de un mes comercial con su cuota mensual registrada.
-          </p>
-        ) : null}
-      </section>
-
-      <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-        <div className="mb-4">
-          <p className="text-sm font-semibold text-slate-900">
-            Avance de la fecha
-          </p>
-          <p className="mt-1 text-xs text-slate-400">
-            Se actualiza con las ventas confirmadas de la jornada.
-          </p>
-        </div>
-
-        <SalesProgressBar
-          label="AMT"
-          icon={faCoins}
-          progress={data.progress.amt}
-          kind="money"
-        />
-
-        <div className="mt-4 grid gap-5 md:grid-cols-2">
-          <SalesProgressBar
-            label="Láminas"
-            icon={faLayerGroup}
-            progress={data.progress.laminas}
-            kind="money"
-          />
-          <SalesProgressBar
-            label="SC+"
-            icon={faShieldHalved}
-            progress={data.progress.scPlus}
-            kind="money"
-          />
-        </div>
-      </section>
+        </section>
+      </div>
 
       <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-        <div className="border-b border-slate-100 px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3">
           <p className="text-sm font-semibold text-slate-900">
             Cuotas registradas
+          </p>
+          <p className="text-[11px] text-slate-400">
+            Se pueden editar las cuotas de hoy en adelante.
           </p>
         </div>
 
@@ -362,49 +383,77 @@ export function DailyQuotaView({ data }: { data: DailyQuotaPageData }) {
               </tr>
             </thead>
             <tbody>
-              {data.history.map((row) => (
-                <tr key={row.id} className="hover:bg-slate-50/70">
-                  <td className="border-b border-slate-100 px-4 py-3.5 font-medium text-slate-800">
-                    {formatDate(row.date)}
-                  </td>
-                  <td className="border-b border-slate-100 px-4 py-3.5 text-right tabular-nums">
-                    {money(row.values.amt)}
-                  </td>
-                  <td className="border-b border-slate-100 px-4 py-3.5 text-right tabular-nums">
-                    {money(row.values.laminas)}
-                  </td>
-                  <td className="border-b border-slate-100 px-4 py-3.5 text-right tabular-nums">
-                    {money(row.values.scPlus)}
-                  </td>
-                  <td className="border-b border-slate-100 px-4 py-3.5 text-xs text-slate-500">
-                    {row.origin === "manual" ? "Manual" : "Apertura"}
-                  </td>
-                  <td className="border-b border-slate-100 px-4 py-3.5">
-                    <span
-                      className={
-                        "rounded-full px-2 py-1 text-[10px] font-semibold " +
-                        (row.locked
-                          ? "bg-slate-100 text-slate-500"
-                          : "bg-indigo-50 text-indigo-700")
-                      }
-                    >
-                      {row.locked
-                        ? row.journeyStatus === "cerrada"
-                          ? "Día cerrado"
-                          : "Aplicada"
-                        : "Editable"}
-                    </span>
-                  </td>
-                  <td className="border-b border-slate-100 px-4 py-3.5 text-right">
-                    <Link
-                      href={"/cuotas/diaria?fecha=" + row.date}
-                      className="inline-flex h-8 items-center rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600"
-                    >
-                      Ver
-                    </Link>
-                  </td>
-                </tr>
-              ))}
+              {data.history.map((row) => {
+                const canEdit = row.date >= today && !row.locked;
+                const selected = row.date === data.date;
+
+                return (
+                  <tr
+                    key={row.id}
+                    className={selected ? "bg-indigo-50/40" : "hover:bg-slate-50/70"}
+                  >
+                    <td className="border-b border-slate-200 px-4 py-3.5 font-medium text-slate-800">
+                      {formatDate(row.date)}
+                      {row.date === today ? (
+                        <span className="ml-2 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold uppercase text-emerald-700">
+                          Hoy
+                        </span>
+                      ) : null}
+                    </td>
+                    <td className="border-b border-slate-200 px-4 py-3.5 text-right tabular-nums">
+                      {money(row.values.amt)}
+                    </td>
+                    <td className="border-b border-slate-200 px-4 py-3.5 text-right tabular-nums">
+                      {money(row.values.laminas)}
+                    </td>
+                    <td className="border-b border-slate-200 px-4 py-3.5 text-right tabular-nums">
+                      {money(row.values.scPlus)}
+                    </td>
+                    <td className="border-b border-slate-200 px-4 py-3.5 text-xs text-slate-500">
+                      {row.origin === "manual" ? "Manual" : "Apertura"}
+                    </td>
+                    <td className="border-b border-slate-200 px-4 py-3.5">
+                      <span
+                        className={
+                          "rounded-full px-2 py-1 text-[10px] font-semibold " +
+                          (row.locked
+                            ? "bg-slate-100 text-slate-500"
+                            : "bg-indigo-50 text-indigo-700")
+                        }
+                      >
+                        {row.locked
+                          ? row.journeyStatus === "cerrada"
+                            ? "Día cerrado"
+                            : "Aplicada"
+                          : "Editable"}
+                      </span>
+                    </td>
+                    <td className="border-b border-slate-200 px-4 py-3.5 text-right">
+                      {canEdit ? (
+                        <Link
+                          href={"/cuotas/diaria?fecha=" + row.date}
+                          className="inline-flex h-8 items-center rounded-lg border border-indigo-200 bg-indigo-50 px-3 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100"
+                        >
+                          Editar
+                        </Link>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled
+                          title={
+                            row.locked
+                              ? "Cuota aplicada a una jornada: no se puede editar."
+                              : "Solo se pueden editar cuotas de hoy en adelante."
+                          }
+                          className="inline-flex h-8 cursor-not-allowed items-center rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-300"
+                        >
+                          Editar
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
 
               {data.history.length === 0 ? (
                 <tr>

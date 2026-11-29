@@ -9,7 +9,7 @@ import { classifySalesProduct } from "@/features/ventas/domain/product-classific
 
 export type SalesMutationResult =
   | { ok: true; id?: string }
-  | { ok: false; message: string };
+  | { ok: false; message: string; warning?: "stock" };
 
 function friendlyError(message: string) {
   const rules: Array<[string, string]> = [
@@ -28,11 +28,15 @@ function friendlyError(message: string) {
     ["INVALID_TEAM_MEMBER", "Hay un integrante con datos inválidos."],
     ["DUPLICATE_TEAM_MEMBER", "Una persona está repetida en el equipo."],
     ["INVALID_ENTRY_TIME", "La hora de ingreso debe estar entre 09:00 y 19:00."],
+    ["INVALID_STORE_TIME", "Revisa el ingreso y la salida. Cada turno debe cubrir parte del horario de tienda (10:00–22:00)."],
+    ["DAILY_SELLER_REQUIRED", "Marca «Vende hoy» para al menos una persona y así poder repartir la cuota."],
     ["PERSON_NOT_ACTIVE", "La persona está inactiva."],
+    ["PERSON_OUTSIDE_SALES_TEAM", "Una persona seleccionada ya no pertenece a tu equipo. Actualiza la página y vuelve a seleccionarlo."],
+    ["PERSONAL_ACCESS_REQUIRED", "Tu cuenta necesita acceso activo al equipo para abrir la jornada."],
     ["PERSON_ON_VACATION", "Una persona seleccionada está de vacaciones."],
     ["PERSON_CANNOT_SELL", "Una persona marcada para vender no tiene esa capacidad habilitada."],
     ["PERSON_NOT_AVAILABLE", "La persona no está disponible en la jornada."],
-    ["PERSON_NOT_ALLOWED_TO_SELL", "La persona no está habilitada para vender hoy."],
+    ["PERSON_NOT_ALLOWED_TO_SELL", "El promotor debe pertenecer a tu equipo activo y estar marcado con «Vende hoy» en esta jornada."],
     ["PERSON_NOT_ON_SHIFT", "El vendedor no tiene un turno activo."],
     ["NO_APPLIED_SNAPSHOT", "No existe un snapshot de inventario aplicado."],
     ["SERIAL_NOT_AVAILABLE", "La serie/IMEI no está disponible en Stock."],
@@ -79,6 +83,7 @@ export async function openSalesDay(input: {
   team: Array<{
     personId: string;
     scheduledTime: string;
+    scheduledEnd?: string;
     sellsToday: boolean;
   }>;
 }): Promise<SalesMutationResult> {
@@ -93,6 +98,7 @@ export async function openSalesDay(input: {
     p_equipo: input.team.map((member) => ({
       persona_id: member.personId,
       hora_ingreso: member.scheduledTime,
+      ...(member.scheduledEnd ? { hora_salida: member.scheduledEnd } : {}),
       vende_hoy: member.sellsToday,
     })),
   });
@@ -176,7 +182,13 @@ export async function registerSale(input: {
     p_observacion: input.observation?.trim() || null,
   });
 
-  if (error) return { ok: false, message: friendlyError(error.message) };
+  if (error) {
+    const message = friendlyError(error.message);
+    if (/\b(INSUFFICIENT_STOCK|SERIAL_NOT_AVAILABLE|SERIAL_ALREADY_SOLD)\b/.test(error.message)) {
+      return { ok: false, message, warning: "stock" };
+    }
+    return { ok: false, message };
+  }
   return { ok: true, id: data as string };
 }
 

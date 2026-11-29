@@ -19,6 +19,10 @@ type Employee = {
 type Kind = "A" | "C" | "AC" | "D" | "P" | "VAC" | "LIC";
 type Entry = { kind: Kind; start?: string; end?: string; hasBreak?: boolean };
 type CustomTarget = { employeeId: string; day: Date } | null;
+type Mode = "loading" | "view" | "edit";
+type ViewBy = "type" | "hours";
+type LoadResult = Awaited<ReturnType<typeof loadWeeklySchedule>>;
+
 const presets: Record<Exclude<Kind, "P">, Entry> = {
   A: { kind: "A", start: "09:00", end: "17:00", hasBreak: true },
   C: { kind: "C", start: "15:00", end: "22:00", hasBreak: false },
@@ -36,6 +40,18 @@ const labels: Record<Kind, string> = {
   VAC: "Vacaciones",
   LIC: "Licencia",
 };
+const offLabels: Partial<Record<Kind, string>> = {
+  D: "Descanso",
+  VAC: "Vacaciones",
+  LIC: "Licencia",
+};
+
+const fieldClass =
+  "h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 outline-none transition focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100";
+const ghostBtn =
+  "h-10 shrink-0 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50";
+const primaryBtn =
+  "h-10 shrink-0 whitespace-nowrap rounded-lg bg-indigo-600 px-4 text-sm font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50";
 
 function monday(date: Date) {
   const result = new Date(date);
@@ -63,16 +79,24 @@ function duration(entry: Entry) {
   const pause = entry.hasBreak ? (gross >= 10 ? 2 : 1) : 0;
   return Math.max(0, gross - pause);
 }
+/** Tipo a mostrar en la vista: un personalizado se clasifica por su hora de ingreso. */
+function viewType(entry: Entry): { code: Kind; note?: string } {
+  if (entry.kind !== "P") return { code: entry.kind };
+  const startHour = Number((entry.start ?? "12:00").split(":")[0]);
+  return startHour < 12
+    ? { code: "A", note: "Apertura" }
+    : { code: "C", note: "Cierre" };
+}
 function tone(kind: Kind) {
   return (
     {
-      A: "bg-sky-50 border-sky-200 text-sky-800",
-      C: "bg-violet-50 border-violet-200 text-violet-800",
-      AC: "bg-amber-50 border-amber-200 text-amber-800",
-      D: "bg-rose-50 border-rose-200 text-rose-700",
-      P: "bg-indigo-50 border-indigo-200 text-indigo-800",
-      VAC: "bg-teal-50 border-teal-200 text-teal-800",
-      LIC: "bg-slate-100 border-slate-300 text-slate-700",
+      A: "bg-sky-50/70 border-sky-100 text-sky-800",
+      C: "bg-violet-50/70 border-violet-100 text-violet-800",
+      AC: "bg-amber-50/70 border-amber-100 text-amber-800",
+      D: "bg-slate-50 border-slate-200 text-slate-500",
+      P: "bg-indigo-50/70 border-indigo-100 text-indigo-800",
+      VAC: "bg-teal-50/70 border-teal-100 text-teal-800",
+      LIC: "bg-slate-100 border-slate-200 text-slate-600",
     } as Record<Kind, string>
   )[kind];
 }
@@ -101,6 +125,9 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
   });
   const [hasCapa, setHasCapa] = useState(false);
   const [entries, setEntries] = useState<Record<string, Entry>>({});
+  const [mode, setMode] = useState<Mode>(stores[0] ? "loading" : "edit");
+  const [hasSaved, setHasSaved] = useState(false);
+  const [viewBy, setViewBy] = useState<ViewBy>("type");
   const [target, setTarget] = useState<CustomTarget>(null);
   const [custom, setCustom] = useState<Entry>({
     kind: "P",
@@ -113,6 +140,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
   const days = useMemo(() => makeWeek(weekStart), [weekStart]);
   // Temporalmente se permite editar semanas pasadas para pruebas de marcación.
   const editable = true;
+  const isEdit = mode === "edit";
   const team = active.filter(
     (employee) =>
       storeId === "all" ||
@@ -151,35 +179,66 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
   const targetStoreHours = hasCapa ? 46 : 48;
   const onLeave = (id: string) =>
     days.every((day) => ["VAC", "LIC"].includes(entry(id, day).kind));
+
+  const applyLoaded = (result: LoadResult) => {
+    if (!result.ok || !result.schedule) {
+      setEntries({});
+      setHasCapa(false);
+      setHasSaved(false);
+      setMode("edit");
+      return;
+    }
+    setHasCapa(result.schedule.hasCapa);
+    setEntries(
+      Object.fromEntries(
+        result.schedule.entries.map((item) => [
+          `${item.personaId}:${item.date}`,
+          {
+            kind: item.kind as Kind,
+            start: item.start,
+            end: item.end,
+            hasBreak: item.hasBreak,
+          },
+        ]),
+      ),
+    );
+    setHasSaved(true);
+    setMode("view");
+  };
+
+  // El reinicio de estado ocurre en los handlers (no dentro del efecto),
+  // para evitar setState síncrono en useEffect.
+  const resetFor = (nextStore: string) => {
+    setNotice("");
+    if (!nextStore || nextStore === "all") {
+      setEntries({});
+      setHasCapa(false);
+      setHasSaved(false);
+      setMode("edit");
+    } else {
+      setMode("loading");
+    }
+  };
+  const changeStore = (nextStore: string) => {
+    setStoreId(nextStore);
+    resetFor(nextStore);
+  };
+  const changeWeek = (nextWeek: string) => {
+    setWeekStart(nextWeek);
+    resetFor(storeId);
+  };
+
   useEffect(() => {
     if (!storeId || storeId === "all") return;
     let current = true;
     loadWeeklySchedule({ storeId, weekStart }).then((result) => {
-      if (!current || !result.ok) return;
-      if (!result.schedule) {
-        setEntries({});
-        setHasCapa(false);
-        return;
-      }
-      setHasCapa(result.schedule.hasCapa);
-      setEntries(
-        Object.fromEntries(
-          result.schedule.entries.map((item) => [
-            `${item.personaId}:${item.date}`,
-            {
-              kind: item.kind as Kind,
-              start: item.start,
-              end: item.end,
-              hasBreak: item.hasBreak,
-            },
-          ]),
-        ),
-      );
+      if (current) applyLoaded(result);
     });
     return () => {
       current = false;
     };
   }, [storeId, weekStart]);
+
   const openCustom = (employeeId: string, day: Date) => {
     const current = entry(employeeId, day);
     setCustom(
@@ -235,7 +294,19 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
       ),
     });
     setNotice(result.message);
+    if ((result as { ok?: boolean }).ok !== false) {
+      const fresh = await loadWeeklySchedule({
+        storeId,
+        weekStart: dateValue(days[0]),
+      });
+      if (fresh.ok && fresh.schedule) applyLoaded(fresh);
+    }
     setSaving(false);
+  };
+  const cancelEdit = async () => {
+    setNotice("");
+    setMode("loading");
+    applyLoaded(await loadWeeklySchedule({ storeId, weekStart }));
   };
   const exportExcel = () => {
     const rows = team.map((employee) => ({
@@ -265,100 +336,142 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
     XLSX.writeFile(book, `horario-${dateValue(days[0])}.xlsx`);
   };
 
+  const rangeLabel = `${days[0].toLocaleDateString("es-PE", {
+    day: "2-digit",
+    month: "short",
+  })} – ${days[6].toLocaleDateString("es-PE", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  })}`;
+
+  const headCell =
+    "px-3 text-center text-xs font-semibold uppercase tracking-wide";
+
   return (
-    <div className="space-y-5">
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-indigo-600">
-              Marcación
-            </p>
-            <h2 className="mt-1 text-2xl font-semibold text-slate-900">
-              Horario semanal
-            </h2>
-            <p className="mt-1 text-sm text-slate-500">
-              Lunes a domingo. El horario registra horas programadas; las
-              cumplidas se medirán en Marcación.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
+    <div className="space-y-4">
+      {/* Barra de filtros y acciones: una fila en escritorio, máximo dos al reducir */}
+      <section className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Tienda"
+            className={`${fieldClass} min-w-[11rem] flex-1 sm:max-w-xs`}
+            value={storeId}
+            onChange={(event) => changeStore(event.target.value)}
+          >
+            <option value="all">Todas las tiendas</option>
+            {stores.map((store) => (
+              <option key={store.id} value={store.id}>
+                {store.nombre}
+              </option>
+            ))}
+          </select>
+          <input
+            aria-label="Semana"
+            className={`${fieldClass} w-44 shrink-0`}
+            type="date"
+            value={weekStart}
+            onChange={(event) => {
+              if (!event.target.value) return;
+              changeWeek(
+                dateValue(monday(new Date(`${event.target.value}T12:00:00`))),
+              );
+            }}
+          />
+          <span className="hidden h-10 shrink-0 items-center whitespace-nowrap rounded-lg bg-slate-50 px-3 text-xs font-medium text-slate-500 xl:inline-flex">
+            {rangeLabel}
+          </span>
+          {isEdit ? (
+            <label className="flex h-10 shrink-0 cursor-pointer select-none items-center gap-2 whitespace-nowrap rounded-lg border border-slate-200 px-3 text-sm font-medium text-slate-700">
+              <input
+                type="checkbox"
+                checked={hasCapa}
+                disabled={!editable}
+                onChange={(event) => setHasCapa(event.target.checked)}
+                className="size-4 rounded border-slate-300 text-indigo-600"
+              />
+              CAPA · 2 h
+            </label>
+          ) : hasCapa ? (
+            <span className="inline-flex h-10 shrink-0 items-center whitespace-nowrap rounded-lg bg-sky-50 px-3 text-sm font-medium text-sky-700">
+              CAPA · 2 h
+            </span>
+          ) : null}
+
+          <div className="ml-auto flex shrink-0 flex-wrap items-center gap-2">
+            {mode === "view" ? (
+              <div
+                role="group"
+                aria-label="Vista"
+                className="inline-flex h-10 shrink-0 items-center rounded-lg bg-slate-100 p-1 text-sm font-semibold"
+              >
+                {(
+                  [
+                    ["type", "Por tipo"],
+                    ["hours", "Por horas"],
+                  ] as const
+                ).map(([value, text]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={viewBy === value}
+                    onClick={() => setViewBy(value)}
+                    className={`h-8 whitespace-nowrap rounded-md px-3 transition ${
+                      viewBy === value
+                        ? "bg-white text-indigo-700 shadow-sm"
+                        : "text-slate-500 hover:text-slate-700"
+                    }`}
+                  >
+                    {text}
+                  </button>
+                ))}
+              </div>
+            ) : null}
             <button
               type="button"
               onClick={exportExcel}
-              className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700"
+              disabled={mode === "loading"}
+              className={ghostBtn}
             >
               Exportar Excel
             </button>
-            <button
-              type="button"
-              disabled={!editable || saving}
-              onClick={save}
-              className="rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
-            >
-              {saving ? "Guardando..." : "Guardar horario"}
-            </button>
+            {mode === "view" ? (
+              <button
+                type="button"
+                disabled={!editable}
+                onClick={() => {
+                  setNotice("");
+                  setMode("edit");
+                }}
+                className={primaryBtn}
+              >
+                Editar horario
+              </button>
+            ) : null}
+            {isEdit ? (
+              <>
+                {hasSaved ? (
+                  <button
+                    type="button"
+                    onClick={cancelEdit}
+                    disabled={saving}
+                    className={ghostBtn}
+                  >
+                    Cancelar
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  disabled={!editable || saving}
+                  onClick={save}
+                  className={primaryBtn}
+                >
+                  {saving ? "Guardando..." : "Guardar horario"}
+                </button>
+              </>
+            ) : null}
           </div>
         </div>
-        <div className="mt-5 grid gap-3 sm:grid-cols-3">
-          <label className="text-sm font-medium text-slate-700">
-            Tienda
-            <select
-              className="control-input mt-1.5"
-              value={storeId}
-              onChange={(event) => setStoreId(event.target.value)}
-            >
-              <option value="all">Todas las tiendas</option>
-              {stores.map((store) => (
-                <option key={store.id} value={store.id}>
-                  {store.nombre}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="text-sm font-medium text-slate-700">
-            Semana
-            <input
-              className="control-input mt-1.5"
-              type="date"
-              value={weekStart}
-              onChange={(event) =>
-                setWeekStart(
-                  dateValue(monday(new Date(`${event.target.value}T12:00:00`))),
-                )
-              }
-            />
-          </label>
-          <label className="mt-6 flex items-center gap-2 text-sm font-medium text-slate-700">
-            <input
-              type="checkbox"
-              checked={hasCapa}
-              disabled={!editable}
-              onChange={(event) => setHasCapa(event.target.checked)}
-              className="size-4 rounded border-slate-300 text-indigo-600"
-            />
-            Esta semana tiene CAPA (2 h)
-          </label>
-        </div>
-        <p
-          className={`mt-3 text-sm ${editable ? "text-emerald-700" : "text-slate-500"}`}
-        >
-          {editable
-            ? `Semana futura editable · meta: ${targetStoreHours} h tienda${hasCapa ? " + 2 h CAPA" : ""}.`
-            : "Semana actual o pasada: solo lectura."}
-        </p>
-        <p className="mt-1 text-xs font-medium text-slate-500">
-          Semana seleccionada: lunes{" "}
-          {days[0].toLocaleDateString("es-PE", {
-            day: "2-digit",
-            month: "long",
-          })}{" "}
-          — domingo{" "}
-          {days[6].toLocaleDateString("es-PE", {
-            day: "2-digit",
-            month: "long",
-            year: "numeric",
-          })}
-        </p>
         {notice ? (
           <p
             role="status"
@@ -368,119 +481,187 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
           </p>
         ) : null}
       </section>
-      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="border-b border-slate-100 px-5 py-3 text-xs text-slate-600">
-          A: 7 h (1 h descanso) · C: 7 h · AC: 11 h (2 h pausa) · máximo 1 AC.
-          En personalizado, el descanso es 2 h si el tramo es de 10 h o más; si
-          es menor, 1 h.
-        </div>
-        <div className="overflow-x-auto">
-          <table className="min-w-[1200px] w-full text-left text-sm">
-            <thead className="bg-slate-950 text-white">
-              <tr>
-                <th className="min-w-56 px-4 py-3">Colaborador</th>
-                {days.map((day) => (
-                  <th
-                    key={day.toISOString()}
-                    className="min-w-36 px-2 py-3 text-center"
-                  >
-                    <span className="block text-xs uppercase text-slate-300">
-                      {day.toLocaleDateString("es-PE", { weekday: "short" })}
-                    </span>
-                    {day.toLocaleDateString("es-PE", {
-                      day: "2-digit",
-                      month: "2-digit",
-                    })}
+
+      <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+        {mode === "loading" ? (
+          <p className="px-5 py-12 text-center text-sm text-slate-400">
+            Cargando horario...
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[1100px] text-left text-sm [&_td]:border-l [&_td]:border-slate-200 [&_th]:border-l [&_th]:border-slate-200 [&_td:first-child]:border-l-0 [&_th:first-child]:border-l-0">
+              <thead className="border-b border-slate-300 bg-slate-50/80 text-slate-500">
+                <tr>
+                  <th className="min-w-52 px-4 py-3 text-xs font-semibold uppercase tracking-wide">
+                    Colaborador
                   </th>
-                ))}
-                <th className="px-3">Tienda</th>
-                <th className="px-3">CAPA</th>
-                <th className="px-3">Total</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {team.map((employee) => (
-                <tr key={employee.id}>
-                  <td className="px-4 py-3">
-                    <p className="font-semibold text-slate-900">
-                      {employee.name}
-                    </p>
-                    <p className="text-xs text-slate-500">{employee.role}</p>
-                  </td>
-                  {days.map((day) => {
-                    const current = entry(employee.id, day);
-                    return (
-                      <td key={day.toISOString()} className="px-2 py-2">
-                        <select
-                          disabled={!editable}
-                          value={current.kind}
-                          onChange={(event) => {
-                            const kind = event.target.value as Kind;
-                            if (kind === "P") openCustom(employee.id, day);
-                            else update(
+                  {days.map((day) => (
+                    <th
+                      key={day.toISOString()}
+                      className="min-w-32 px-2 py-3 text-center text-xs font-semibold"
+                    >
+                      <span className="block uppercase tracking-wide text-slate-400">
+                        {day.toLocaleDateString("es-PE", { weekday: "short" })}
+                      </span>
+                      <span className="text-slate-700">
+                        {day.toLocaleDateString("es-PE", {
+                          day: "2-digit",
+                          month: "2-digit",
+                        })}
+                      </span>
+                    </th>
+                  ))}
+                  <th className={headCell}>Tienda</th>
+                  <th className={headCell}>CAPA</th>
+                  <th className={headCell}>Total</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {team.map((employee) => (
+                  <tr
+                    key={employee.id}
+                    className="transition hover:bg-slate-50/60"
+                  >
+                    <td className="px-4 py-2.5">
+                      <p className="font-semibold text-slate-900">
+                        {employee.name}
+                      </p>
+                      <p className="text-xs text-slate-400">{employee.role}</p>
+                    </td>
+                    {days.map((day) => {
+                      const current = entry(employee.id, day);
+
+                      if (!isEdit) {
+                        const off = offLabels[current.kind];
+                        const { code, note } = viewType(current);
+                        return (
+                          <td
+                            key={day.toISOString()}
+                            className="px-1.5 py-2 text-center"
+                          >
+                            <div
+                              className={`mx-auto flex min-h-[3rem] w-full flex-col items-center justify-center rounded-md border px-1.5 py-1 ${tone(code)}`}
+                            >
+                              {off ? (
+                                <span className="text-xs font-medium">
+                                  {off}
+                                </span>
+                              ) : viewBy === "type" ? (
+                                <>
+                                  <span className="text-sm font-bold leading-tight">
+                                    {code}
+                                  </span>
+                                  {note ? (
+                                    <span className="text-[10px] leading-tight opacity-80">
+                                      {note} · pers.
+                                    </span>
+                                  ) : null}
+                                </>
+                              ) : (
+                                <>
+                                  <span className="text-xs font-semibold leading-tight">
+                                    {current.start}–{current.end}
+                                  </span>
+                                  <span className="text-[10px] leading-tight opacity-80">
+                                    {duration(current)} h
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          </td>
+                        );
+                      }
+
+                      return (
+                        <td key={day.toISOString()} className="px-1.5 py-2">
+                          <select
+                            disabled={!editable}
+                            value={current.kind}
+                            onChange={(event) => {
+                              const kind = event.target.value as Kind;
+                              if (kind === "P") openCustom(employee.id, day);
+                              else
+                                update(
                                   employee.id,
                                   day,
                                   presets[kind as Exclude<Kind, "P">],
                                 );
-                          }}
-                          className={`w-full rounded-md border px-1 py-1 text-xs disabled:bg-slate-50 ${tone(current.kind)}`}
-                        >
-                          {Object.keys(labels).map((kind) => (
-                            <option key={kind} value={kind}>
-                              {labels[kind as Kind]}
-                            </option>
-                          ))}
-                        </select>
-                        {current.kind === "P" ? (
-                          <div className="mt-1 flex items-center justify-center gap-1 text-[10px] text-indigo-700">
-                            <span>
-                              {current.start}–{current.end}
+                            }}
+                            className={`w-full rounded-md border px-1.5 py-1 text-xs font-medium disabled:opacity-60 ${tone(current.kind)}`}
+                          >
+                            {Object.keys(labels).map((kind) => (
+                              <option key={kind} value={kind}>
+                                {labels[kind as Kind]}
+                              </option>
+                            ))}
+                          </select>
+                          <div className="mt-1 flex items-center justify-center gap-1 text-[10px] text-slate-400">
+                            {current.kind === "P" ? (
+                              <>
+                                <span className="text-indigo-600">
+                                  {current.start}–{current.end}
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={!editable}
+                                  onClick={() => openCustom(employee.id, day)}
+                                  title="Editar horario personalizado"
+                                  aria-label="Editar horario personalizado"
+                                  className="grid size-4 place-items-center rounded text-indigo-600 hover:bg-indigo-50 disabled:opacity-50"
+                                >
+                                  ✎
+                                </button>
+                                <span>·</span>
+                              </>
+                            ) : null}
+                            <span className="font-semibold">
+                              {duration(current)} h
                             </span>
-                            <button
-                              type="button"
-                              disabled={!editable}
-                              onClick={() => openCustom(employee.id, day)}
-                              title="Editar horario personalizado"
-                              aria-label="Editar horario personalizado"
-                              className="grid size-5 place-items-center rounded text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
-                            >
-                              ✎
-                            </button>
                           </div>
-                        ) : null}
-                        <p className="mt-1 text-center text-[10px] font-semibold text-slate-500">
-                          {duration(current)} h
-                        </p>
-                      </td>
-                    );
-                  })}
-                  <td className="text-center font-bold">
-                    {storeHours(employee.id)}
-                  </td>
-                  <td className="text-center font-bold text-sky-700">
-                    {hasCapa ? 2 : 0}
-                  </td>
-                  <td
-                    className={`text-center text-lg font-bold ${totalHours(employee.id) === 48 ? "text-emerald-700" : "text-slate-800"}`}
-                  >
-                    {totalHours(employee.id)}
-                  </td>
-                </tr>
-              ))}
-              {team.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={11}
-                    className="px-5 py-12 text-center text-slate-500"
-                  >
-                    No hay colaboradores activos asignados.
-                  </td>
-                </tr>
-              ) : null}
-            </tbody>
-          </table>
-        </div>
+                        </td>
+                      );
+                    })}
+                    <td className="text-center font-semibold text-slate-700">
+                      {storeHours(employee.id)}
+                    </td>
+                    <td className="text-center font-semibold text-sky-700">
+                      {hasCapa ? 2 : 0}
+                    </td>
+                    <td
+                      className={`text-center text-base font-bold ${totalHours(employee.id) === 48 ? "text-emerald-700" : "text-slate-800"}`}
+                    >
+                      {totalHours(employee.id)}
+                    </td>
+                  </tr>
+                ))}
+                {team.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={11}
+                      className="px-5 py-12 text-center text-slate-400"
+                    >
+                      No hay colaboradores activos asignados.
+                    </td>
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {isEdit ? (
+          <div className="border-t border-slate-200 bg-slate-50/50 px-4 py-2 text-[11px] text-slate-500">
+            A 7 h · C 7 h · AC 11 h (máx. 1) · Descanso máx. 1 · Meta{" "}
+            {targetStoreHours} h tienda{hasCapa ? " + 2 h CAPA" : ""} ·
+            Personalizado: pausa de 2 h desde 10 h de tramo, si no 1 h
+          </div>
+        ) : mode === "view" ? (
+          <div className="border-t border-slate-200 bg-slate-50/50 px-4 py-2 text-[11px] text-slate-500">
+            Personalizados: ingreso antes de las 12:00 = Apertura (A) · desde
+            las 12:00 = Cierre (C)
+          </div>
+        ) : null}
       </section>
+
       <Modal
         open={Boolean(target)}
         title="Horario personalizado"
@@ -501,7 +682,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
                     start: event.target.value,
                   }))
                 }
-                className="control-input mt-1.5"
+                className={`${fieldClass} mt-1.5 w-full`}
               />
             </label>
             <label className="text-sm font-medium text-slate-700">
@@ -515,7 +696,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
                     end: event.target.value,
                   }))
                 }
-                className="control-input mt-1.5"
+                className={`${fieldClass} mt-1.5 w-full`}
               />
             </label>
           </div>

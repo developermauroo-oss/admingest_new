@@ -1,11 +1,6 @@
 "use client";
 
 import {
-  faClock,
-  faCoins,
-  faLayerGroup,
-  faReceipt,
-  faShieldHalved,
   faSquarePlus,
   faTrophy,
   faUsers,
@@ -14,13 +9,16 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   overallPercent,
   progressTone,
-  SalesProgressBar,
   toneStyles,
 } from "@/features/ventas/components/sales-progress";
+import { personSummaryRow } from "@/features/ventas/domain/sales-day-metrics";
 import type {
   SalesDayData,
   SalesStaffMember,
 } from "@/features/ventas/domain/types";
+import { formatStoreTime } from "@/features/ventas/domain/daily-allocation";
+
+type Progress = Parameters<typeof overallPercent>[0][number];
 
 function money(value: number) {
   return new Intl.NumberFormat("es-PE", {
@@ -29,22 +27,85 @@ function money(value: number) {
   }).format(value);
 }
 
-function Stat({
-  icon,
+function clamp(percent: number) {
+  return Math.min(100, Math.max(0, percent));
+}
+
+/**
+ * Barra con % adentro; debajo, a la izquierda lo logrado y a la derecha la cuota.
+ * El color sale del cumplimiento: el track usa el estilo "soft" del tono y el relleno `bg-current`.
+ */
+function QuotaBar({
   label,
-  value,
+  progress,
+  large = false,
 }: {
-  icon: typeof faReceipt;
   label: string;
-  value: string | number;
+  progress: Progress;
+  large?: boolean;
 }) {
+  const { percent, target } = progress;
+  const style = toneStyles[progressTone(percent, target)];
+  const width = clamp(percent);
+  const inside = width >= 16;
+  const text = target > 0 ? percent.toFixed(0) + "%" : "Sin cuota";
+
   return (
-    <div className="flex flex-col items-center gap-0.5 px-2">
-      <FontAwesomeIcon icon={icon} className="text-[10px] text-slate-300" />
-      <p className="text-sm font-semibold tabular-nums text-slate-800">
+    <div className="min-w-0">
+      <div
+        role="progressbar"
+        aria-label={label}
+        aria-valuenow={target > 0 ? Math.round(width) : undefined}
+        aria-valuetext={text}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        className={
+          "relative overflow-hidden rounded-full " +
+          (large ? "h-5" : "h-4") +
+          " " +
+          style.soft
+        }
+      >
+        <div
+          className="flex h-full items-center justify-end rounded-full bg-current pr-2 transition-[width] duration-700 motion-reduce:transition-none"
+          style={{ width: width + "%" }}
+        >
+          {inside ? (
+            <span className="text-[10px] font-semibold tabular-nums text-white">
+              {text}
+            </span>
+          ) : null}
+        </div>
+        {!inside ? (
+          <span
+            className="absolute inset-y-0 flex items-center text-[10px] font-semibold tabular-nums"
+            style={{ left: "calc(" + width + "% + 6px)" }}
+          >
+            {text}
+          </span>
+        ) : null}
+      </div>
+
+      <div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-2 text-[10px] tabular-nums">
+        <span className="text-slate-500">
+          <span className="font-semibold text-slate-700">{label}</span>{" "}
+          {money(progress.actual)}
+        </span>
+        <span className="shrink-0 text-slate-400">
+          Cuota {target > 0 ? money(target) : "—"}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function Cell({ label, value }: { label: string; value: string | number }) {
+  return (
+    <div className="min-w-0 px-1.5 text-center">
+      <p className="truncate text-xs font-semibold tabular-nums text-slate-800">
         {value}
       </p>
-      <p className="text-[10px] text-slate-400">{label}</p>
+      <p className="truncate text-[10px] text-slate-400">{label}</p>
     </div>
   );
 }
@@ -73,65 +134,58 @@ export function SalesDayOverview({
     data.teamProgress.laminas,
     data.teamProgress.scPlus,
   ]);
-  const teamTone = progressTone(team.percent, team.target);
-  const teamStyle = toneStyles[teamTone];
+  const teamStyle = toneStyles[progressTone(team.percent, team.target)];
 
   return (
-    <>
-      <section className="rounded-2xl border border-slate-200 bg-white p-5">
-        <div className="mb-4 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
+    // flex-1 + min-h-0: ocupa el alto disponible de la pantalla sin generar scroll de página
+    <div className="flex min-h-0 flex-1 flex-col gap-3">
+      {/* Avance del equipo */}
+      <section className="shrink-0 rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-sm">
+        <div className="grid items-center gap-x-8 gap-y-4 lg:grid-cols-[auto_minmax(0,1fr)]">
+          <div className="flex items-center gap-4">
             <span
               className={
-                "grid size-8 place-items-center rounded-lg " + teamStyle.soft
+                "grid size-12 shrink-0 place-items-center rounded-2xl " +
+                teamStyle.soft
               }
             >
-              <FontAwesomeIcon icon={faTrophy} className="text-xs" />
+              <FontAwesomeIcon icon={faTrophy} />
             </span>
-            <div>
-              <p className="text-sm font-semibold text-slate-900">
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-slate-500">
                 Avance del equipo
               </p>
-              <p className="text-[11px] text-slate-400">
-                Meta conjunta del día
-              </p>
+              <div className="mt-0.5 flex items-center gap-2.5">
+                <span className="text-3xl font-semibold tabular-nums leading-none text-slate-900">
+                  {team.percent.toFixed(0)}%
+                </span>
+                <span
+                  className={
+                    "rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors duration-500 " +
+                    teamStyle.soft
+                  }
+                >
+                  {teamStyle.label}
+                </span>
+              </div>
             </div>
           </div>
-          <span
-            className={
-              "rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors duration-500 " +
-              teamStyle.soft
-            }
-          >
-            {teamStyle.label}
-          </span>
-        </div>
 
-        <SalesProgressBar
-          label="AMT"
-          icon={faCoins}
-          progress={data.teamProgress.amt}
-          kind="money"
-        />
-
-        <div className="mt-4 grid gap-5 md:grid-cols-2">
-          <SalesProgressBar
-            label="Láminas"
-            icon={faLayerGroup}
-            progress={data.teamProgress.laminas}
-            kind="money"
-          />
-          <SalesProgressBar
-            label="SC+"
-            icon={faShieldHalved}
-            progress={data.teamProgress.scPlus}
-            kind="money"
-          />
+          <div className="grid gap-x-6 gap-y-3 md:grid-cols-3">
+            <QuotaBar large label="AMT" progress={data.teamProgress.amt} />
+            <QuotaBar
+              large
+              label="Láminas"
+              progress={data.teamProgress.laminas}
+            />
+            <QuotaBar large label="SC+" progress={data.teamProgress.scPlus} />
+          </div>
         </div>
       </section>
 
-      <section>
-        <div className="mb-3 flex items-center justify-between gap-3">
+      {/* Equipo comercial: hasta 4 por fila */}
+      <section className="flex min-h-0 flex-1 flex-col">
+        <div className="mb-2 flex shrink-0 items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-sm font-semibold text-slate-800">
             <FontAwesomeIcon icon={faUsers} className="text-slate-400" />
             Equipo comercial
@@ -141,28 +195,28 @@ export function SalesDayOverview({
           </span>
         </div>
 
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid min-h-0 flex-1 grid-cols-1 content-start gap-3 overflow-y-auto sm:grid-cols-2 lg:grid-cols-4">
           {data.staff.map((person) => {
             const overall = person.sellsToday
               ? overallPercent([
-                  person.progress.amt,
-                  person.progress.laminas,
-                  person.progress.scPlus,
-                ])
+                person.progress.amt,
+                person.progress.laminas,
+                person.progress.scPlus,
+              ])
               : { percent: 0, target: 0 };
-            const tone = progressTone(overall.percent, overall.target);
-            const style = toneStyles[tone];
+            const style = toneStyles[progressTone(overall.percent, overall.target)];
+            const row = personSummaryRow(person);
 
             return (
               <article
                 key={person.id}
-                className="group flex flex-col rounded-2xl border border-slate-200 bg-white p-4 transition-shadow duration-300 hover:shadow-[0_8px_24px_-12px_rgba(15,23,42,0.18)]"
+                className="flex min-h-0 min-w-0 flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm"
               >
-                <div className="flex items-center gap-3">
+                <div className="flex min-w-0 items-center gap-2.5">
                   <div className="relative shrink-0">
                     <div
                       className={
-                        "grid size-11 place-items-center rounded-full bg-slate-50 text-sm font-semibold text-slate-700 ring-2 transition-colors duration-500 " +
+                        "grid size-10 place-items-center rounded-full bg-slate-50 text-xs font-semibold text-slate-700 ring-2 transition-colors duration-500 " +
                         style.ring
                       }
                     >
@@ -173,7 +227,11 @@ export function SalesDayOverview({
                         "absolute -bottom-0.5 -right-0.5 size-3 rounded-full border-2 border-white " +
                         (person.onShift ? "bg-emerald-500" : "bg-slate-300")
                       }
-                      title={person.onShift ? "Jornada iniciada" : "Jornada finalizada"}
+                      title={
+                        person.onShift
+                          ? "Jornada iniciada"
+                          : "Jornada finalizada"
+                      }
                     />
                   </div>
 
@@ -181,15 +239,23 @@ export function SalesDayOverview({
                     <p className="truncate text-sm font-semibold text-slate-900">
                       {person.name}
                     </p>
-                    <p className="truncate text-xs text-slate-500">
-                      {person.role}
+                    <p className="truncate text-[11px] text-slate-400">
+                      {person.minutesInStore !== null
+                        ? person.scheduledTime +
+                        " · " +
+                        formatStoreTime(person.minutesInStore)
+                        : person.onShift
+                          ? "Jornada iniciada"
+                          : data.journey?.status === "cerrada"
+                            ? "Jornada cerrada"
+                            : "Pendiente"}
                     </p>
                   </div>
 
                   {person.sellsToday ? (
                     <span
                       className={
-                        "shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium transition-colors duration-500 " +
+                        "shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums transition-colors duration-500 " +
                         style.soft
                       }
                     >
@@ -198,70 +264,46 @@ export function SalesDayOverview({
                   ) : null}
                 </div>
 
-                <div className="mt-3 flex items-center gap-3 text-[11px] text-slate-400">
-                  <span className="inline-flex items-center gap-1.5">
-                    <FontAwesomeIcon icon={faClock} className="text-[9px]" />
-                    {person.scheduledTime ?? "—"}
-                  </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    {person.onShift ? "Jornada iniciada" : data.journey?.status === "cerrada" ? "Jornada cerrada" : "Pendiente"}
-                  </span>
-                </div>
-
-                <div className="mt-4 grid grid-cols-3 divide-x divide-slate-100 rounded-xl bg-slate-50/70 py-3">
-                  <Stat icon={faReceipt} label="Ventas" value={person.salesCount} />
-                  <Stat
-                    icon={faLayerGroup}
-                    label="Unidades"
-                    value={person.units}
-                  />
-                  <Stat icon={faCoins} label="Venta" value={money(person.total)} />
-                </div>
-
                 {person.sellsToday ? (
-                  <div className="mt-4 space-y-3">
-                    <SalesProgressBar
-                      compact
-                      label="AMT"
-                      icon={faCoins}
-                      progress={person.progress.amt}
-                      kind="money"
-                    />
-                    <SalesProgressBar
-                      compact
-                      label="Láminas"
-                      icon={faLayerGroup}
-                      progress={person.progress.laminas}
-                      kind="money"
-                    />
-                    <SalesProgressBar
-                      compact
-                      label="SC+"
-                      icon={faShieldHalved}
-                      progress={person.progress.scPlus}
-                      kind="money"
-                    />
+                  <div className="min-h-0 space-y-2">
+                    <QuotaBar label="AMT" progress={person.progress.amt} />
+                    <QuotaBar label="Láminas" progress={person.progress.laminas} />
+                    <QuotaBar label="SC+" progress={person.progress.scPlus} />
                   </div>
                 ) : (
-                  <div className="mt-4 rounded-xl border border-dashed border-slate-200 px-3 py-4 text-center text-xs text-slate-400">
+                  <div className="grid flex-1 place-items-center rounded-xl border border-dashed border-slate-200 px-3 text-center text-xs text-slate-400">
                     No participa en la cuota de este día.
                   </div>
                 )}
 
+                <div className="grid shrink-0 grid-cols-3 gap-y-2 divide-x divide-slate-100 rounded-xl bg-slate-50 py-2">
+                  <Cell label="Ventas" value={person.salesCount} />
+                  <Cell label="Unidades" value={person.units} />
+                  <Cell label="Venta" value={money(person.total)} />
+                  <Cell label="TK prom." value={money(row.avgTicket)} />
+                  <Cell label="AR" value={row.ar === null ? "—" : row.ar.toFixed(2)} />
+                  <Cell
+                    label="ECO"
+                    value={row.eco === null ? "—" : row.eco.toFixed(2)}
+                  />
+                </div>
+
                 {allowOperations ? (
-                  <div className="mt-auto pt-4">
+                  <div className="mt-auto shrink-0">
                     <button
                       type="button"
                       disabled={
                         data.journey?.status !== "abierta" ||
+                        !person.available ||
                         !person.sellsToday ||
+                        !person.canSell ||
                         !person.active ||
                         person.employmentState !== "activo" ||
                         !person.onShift ||
                         busy
                       }
                       onClick={() => onRegisterSale?.(person)}
-                      className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white transition hover:bg-slate-800 active:scale-[0.98] disabled:bg-slate-100 disabled:text-slate-400"
+                      className="inline-flex h-8 w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 px-3 text-xs font-semibold text-white transition hover:bg-indigo-700 active:scale-[0.98] disabled:bg-slate-100 disabled:text-slate-400"
                     >
                       <FontAwesomeIcon
                         icon={faSquarePlus}
@@ -276,12 +318,12 @@ export function SalesDayOverview({
           })}
 
           {data.staff.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-200 bg-white px-5 py-12 text-center text-sm text-slate-400 md:col-span-2 xl:col-span-3">
+            <div className="col-span-full rounded-2xl border border-dashed border-slate-200 bg-white px-5 py-12 text-center text-sm text-slate-400">
               No se registró equipo para este día.
             </div>
           ) : null}
         </div>
       </section>
-    </>
+    </div>
   );
 }

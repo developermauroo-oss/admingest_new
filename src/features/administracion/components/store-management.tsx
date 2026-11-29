@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { Button } from "@/components/ui/button";
+import { ModalCloseConfirmation, useModalDismiss } from "@/components/ui/modal";
 import {
   saveTienda,
   type AdminActionState,
@@ -392,6 +393,16 @@ export function StoreManagement({ data }: { data: Data }) {
   const closeModal = () => {
     if (!pending) setOpen(false);
   };
+  const {
+    layerRef: detailLayerRef,
+    requestClose: requestDetailClose,
+    confirmation: detailConfirmation,
+  } = useModalDismiss(Boolean(detailStore), () => setDetailStoreId(null));
+  const {
+    layerRef: editLayerRef,
+    requestClose: requestEditClose,
+    confirmation: editConfirmation,
+  } = useModalDismiss(open, closeModal, !pending);
   const togglePromoter = (personId: string) =>
     setPromoterIds((current) =>
       current.includes(personId)
@@ -675,9 +686,15 @@ export function StoreManagement({ data }: { data: Data }) {
       {/* Modal de detalle */}
       {detailStore && (
         <div
+          ref={detailLayerRef}
+          data-modal-layer
+          inert={detailConfirmation.open}
           className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 p-0 backdrop-blur-sm sm:items-center sm:p-4"
           onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setDetailStoreId(null);
+            if (event.target === event.currentTarget) event.preventDefault();
+          }}
+          onClick={(event) => {
+            if (event.target === event.currentTarget) requestDetailClose();
           }}
         >
           <section
@@ -822,9 +839,15 @@ export function StoreManagement({ data }: { data: Data }) {
       {/* Modal crear / editar */}
       {open && (
         <div
+          ref={editLayerRef}
+          data-modal-layer
+          inert={editConfirmation.open}
           className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 p-0 backdrop-blur-sm sm:items-center sm:p-4"
           onMouseDown={(e) => {
-            if (e.target === e.currentTarget) closeModal();
+            if (e.target === e.currentTarget) e.preventDefault();
+          }}
+          onClick={(event) => {
+            if (event.target === event.currentTarget) requestEditClose();
           }}
         >
           <form
@@ -1190,6 +1213,8 @@ export function StoreManagement({ data }: { data: Data }) {
           </form>
         </div>
       )}
+      <ModalCloseConfirmation {...detailConfirmation} />
+      <ModalCloseConfirmation {...editConfirmation} />
     </div>
   );
 }

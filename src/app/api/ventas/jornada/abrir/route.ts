@@ -13,7 +13,8 @@ const schema = z.object({
         personId: z.string().uuid(),
         scheduledTime: z
           .string()
-          .regex(/^(09|1[0-8]):(00|30)$|^19:00$/),
+          .regex(/^(?:(?:09|1[0-8]):[0-5]\d|19:00)$/),
+        scheduledEnd: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/).optional(),
         sellsToday: z.boolean(),
       }),
     )
@@ -26,7 +27,7 @@ export async function POST(request: Request) {
 
   if (!parsed.success) {
     return NextResponse.json(
-      { message: "Revisa cuotas, equipo y horas de ingreso." },
+      { message: "Revisa las cuotas, el equipo y las horas del turno." },
       { status: 400 },
     );
   }

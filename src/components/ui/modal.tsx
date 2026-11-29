@@ -1,4 +1,8 @@
-import type { ReactNode } from "react";
+"use client";
+
+import { useId, useRef, useState, type ReactNode, type Ref } from "react";
+import { Button } from "@/components/ui/button";
+import { useModalEscape } from "@/components/ui/use-modal-escape";
 
 type ModalProps = {
   open: boolean;
@@ -8,33 +12,127 @@ type ModalProps = {
   children: ReactNode;
   maxWidthClassName?: string;
   variant?: "default" | "report";
+  role?: "dialog" | "alertdialog";
 };
 
-export function Modal({
+export function useModalDismiss(open: boolean, onClose: () => void, canClose = true) {
+  const [confirming, setConfirming] = useState(false);
+  const previousFocus = useRef<HTMLElement | null>(null);
+
+  if (!open && confirming) setConfirming(false);
+
+  function requestClose() {
+    if (!canClose || confirming) return;
+    previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setConfirming(true);
+  }
+
+  function cancelClose() {
+    setConfirming(false);
+    const target = previousFocus.current;
+    requestAnimationFrame(() => target?.focus());
+  }
+
+  function confirmClose() {
+    setConfirming(false);
+    if (canClose) onClose();
+  }
+
+  const layerRef = useModalEscape(open, requestClose);
+  return {
+    layerRef,
+    requestClose,
+    confirmation: { open: open && confirming, onCancel: cancelClose, onConfirm: confirmClose },
+  };
+}
+
+export function ModalCloseConfirmation({
   open,
+  onCancel,
+  onConfirm,
+}: {
+  open: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const layerRef = useModalEscape(open, onCancel);
+  if (!open) return null;
+
+  return (
+    <ModalFrame
+      layerRef={layerRef}
+      role="alertdialog"
+      title="¿Cerrar esta ventana?"
+      description="Puedes volver a la ventana o confirmar el cierre."
+      maxWidthClassName="max-w-sm"
+      onClose={onCancel}
+      onDismiss={onCancel}
+    >
+      <div className="flex justify-end gap-2">
+        <Button variant="secondary" onClick={onCancel}>No</Button>
+        <Button autoFocus onClick={onConfirm}>Sí, cerrar</Button>
+      </div>
+    </ModalFrame>
+  );
+}
+
+export function Modal({ open, onClose, ...props }: ModalProps) {
+  const { layerRef, requestClose, confirmation } = useModalDismiss(open, onClose);
+  if (!open) return null;
+
+  return (
+    <>
+      <ModalFrame
+        {...props}
+        layerRef={layerRef}
+        inactive={confirmation.open}
+        onClose={onClose}
+        onDismiss={requestClose}
+      />
+      <ModalCloseConfirmation {...confirmation} />
+    </>
+  );
+}
+
+function ModalFrame({
   title,
   description,
   onClose,
   children,
   maxWidthClassName = "max-w-2xl",
   variant = "default",
-}: ModalProps) {
-  if (!open) return null;
+  role = "dialog",
+  layerRef,
+  inactive,
+  onDismiss,
+}: Omit<ModalProps, "open"> & {
+  layerRef: Ref<HTMLDivElement>;
+  inactive?: boolean;
+  onDismiss: () => void;
+}) {
+  const titleId = useId();
+  const descriptionId = useId();
 
   const report = variant === "report";
 
   return (
     <div
+      ref={layerRef}
+      data-modal-layer
+      inert={inactive}
       className="fixed inset-0 z-[70] grid place-items-center bg-slate-950/40 p-4 backdrop-blur-[2px]"
-      role="dialog"
+      role={role}
       aria-modal="true"
-      aria-labelledby="system-modal-title"
+      aria-labelledby={titleId}
+      aria-describedby={!report && description ? descriptionId : undefined}
     >
       <button
         type="button"
-        aria-label="Cerrar modal"
+        aria-label="Salir de la ventana"
+        tabIndex={-1}
         className="absolute inset-0"
-        onClick={onClose}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={onDismiss}
       />
       <section
         className={
@@ -46,7 +144,7 @@ export function Modal({
         {report ? (
           <>
             <div className="flex min-h-12 items-center justify-between gap-4 bg-[#203c87] px-4 py-2 text-white">
-              <h2 id="system-modal-title" className="text-lg font-bold uppercase tracking-tight">
+              <h2 id={titleId} className="text-lg font-bold uppercase tracking-tight">
                 {title}
               </h2>
               <button
@@ -67,11 +165,11 @@ export function Modal({
         ) : (
           <>
             <div className="mb-5">
-              <h2 id="system-modal-title" className="text-lg font-semibold text-slate-900">
+              <h2 id={titleId} className="text-lg font-semibold text-slate-900">
                 {title}
               </h2>
               {description ? (
-                <p className="mt-1 text-sm leading-6 text-slate-500">{description}</p>
+                <p id={descriptionId} className="mt-1 text-sm leading-6 text-slate-500">{description}</p>
               ) : null}
             </div>
             {children}

@@ -43,12 +43,15 @@ export type SalesPersonOption = {
   canSell: boolean;
   active: boolean;
   employmentState: EmploymentState;
+  plannedStart?: string;
+  plannedEnd?: string;
 };
 
 export type SalesStaffMember = SalesPersonOption & {
   available: boolean;
   sellsToday: boolean;
   scheduledTime: string | null;
+  minutesInStore: number | null;
   onShift: boolean;
   shiftStartedAt: string | null;
   salesCount: number;
