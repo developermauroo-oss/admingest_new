@@ -1,9 +1,53 @@
 import {
+  PROMOTER_COMMISSION_BASES,
+  PROMOTER_BONUS_TIERS,
+  promoterBonusAmount,
+  promoterBonusTier,
   type CommissionResult,
 } from "@/features/inteligencia/domain/projection";
 import type { CommercialIntelligence } from "@/features/inteligencia/server/loaders";
 import { PeriodFilter, MetricCard, pen, pct, Unavailable } from "./period-filter";
 import { SCPlusCommissionReport } from "./sc-plus-commission-report";
+
+function PromoterBonusTable() {
+  return (
+    <section className="overflow-x-auto rounded-xl border border-slate-200 bg-white p-5">
+      <h2 className="mb-3 font-semibold text-slate-900">Tramos del bono por tipo de promotor</h2>
+      <table className="w-full min-w-[360px] text-sm">
+        <thead className="bg-slate-50 text-slate-600">
+          <tr>
+            <th className="p-3 text-left">Cierre ponderado</th>
+            <th className="p-3 text-right">Tramo</th>
+            <th className="p-3 text-right">SES · {pen(PROMOTER_COMMISSION_BASES.SES)}</th>
+            <th className="p-3 text-right">Kio · {pen(PROMOTER_COMMISSION_BASES.KIOSKO)}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {PROMOTER_BONUS_TIERS.map(({ tier, label, factor }) => (
+            <tr key={tier} className="border-t border-slate-100">
+              <th scope="row" className="p-3 text-left font-medium">{label}</th>
+              <td className="p-3 text-right">{tier}</td>
+              <td className="p-3 text-right">{pen(promoterBonusAmount("SES", factor))}</td>
+              <td className="p-3 text-right">{pen(promoterBonusAmount("KIOSKO", factor))}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
+function PromoterBonusEstimate({ result }: { result: CommissionResult }) {
+  if (result.incomplete) return <p className="mt-3 text-slate-500">Bono estimado pendiente de completar los indicadores.</p>;
+  const tier = promoterBonusTier(result.knownPoints);
+  if (!tier) return <p className="mt-3 font-medium text-amber-800">Tramo por confirmar para este cierre.</p>;
+  return (
+    <p className="mt-3 font-medium text-slate-700">
+      Bono estimado · Tramo {tier.tier} · SES {pen(promoterBonusAmount("SES", tier.factor))}
+      {" · "}Kio {pen(promoterBonusAmount("KIOSKO", tier.factor))}
+    </p>
+  );
+}
 
 function CommissionTable({
   result, title, description,
@@ -24,7 +68,8 @@ function CommissionTable({
             <th className="p-3 text-right">Cumplimiento</th>
             <th className="p-3 text-right">Aplicado (0–140%)</th>
             <th className="p-3 text-right">Aporte ponderado</th>
-            <th className="p-3 text-right">Monto referencial</th>
+            <th className="p-3 text-right">Caja SES</th>
+            <th className="p-3 text-right">Caja Kio</th>
           </tr>
         </thead>
         <tbody>
@@ -35,15 +80,17 @@ function CommissionTable({
               <td className="p-3 text-right">{pct(row.raw)}</td>
               <td className="p-3 text-right">{pct(row.effective)}</td>
               <td className="p-3 text-right font-semibold">{pct(row.points)}</td>
-              <td className="p-3 text-right">{pen(row.referenceCash)}</td>
+              <td className="p-3 text-right">{pen(PROMOTER_COMMISSION_BASES.SES * row.weight / 100)}</td>
+              <td className="p-3 text-right">{pen(PROMOTER_COMMISSION_BASES.KIOSKO * row.weight / 100)}</td>
             </tr>
           ))}
           <tr className="border-t-2 border-slate-200 bg-indigo-50 font-semibold text-indigo-900">
-            <th scope="row" className="p-3 text-left">Ponderado conocido (parcial)</th>
+            <th scope="row" className="p-3 text-left">{result.incomplete ? "Cierre parcial" : "Cierre ponderado"}</th>
             <td className="p-3 text-right">100%</td>
             <td colSpan={2} className="p-3 text-center">Sin liquidar</td>
             <td className="p-3 text-right">{pct(result.knownPoints)}</td>
-            <td className="p-3 text-right">{pen(result.cashBase)}</td>
+            <td className="p-3 text-right">{pen(PROMOTER_COMMISSION_BASES.SES)}</td>
+            <td className="p-3 text-right">{pen(PROMOTER_COMMISSION_BASES.KIOSKO)}</td>
           </tr>
         </tbody>
       </table>
@@ -63,7 +110,7 @@ export function CommissionsView({ data }: { data: CommercialIntelligence }) {
       <div>
         <h1 className="text-2xl font-semibold text-slate-950">Comisiones · cálculo automático</h1>
         <p className="mt-1 text-sm text-slate-500">
-          Pesos del cuadro SEP 2026, con un mínimo de 70% para activar cada caja y un tope de 140%.
+          Esquema desde julio. Cada indicador aporta su cumplimiento por su peso, desde 70% y con tope de 140%.
         </p>
       </div>
       <PeriodFilter data={data} path="/comisiones" />
@@ -75,8 +122,8 @@ export function CommissionsView({ data }: { data: CommercialIntelligence }) {
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <MetricCard label="Avance general AMT" value={pct(data.general.targets.amt > 0
               ? data.general.actual.amt / data.general.targets.amt * 100 : null)} />
-            <MetricCard label="Ponderación conocida · actual" value={pct(data.commission.knownPoints)}
-              caption="Parcial: no representa comisión liquidable" />
+            <MetricCard label={data.commission.incomplete ? "Cierre parcial · actual" : "Cierre ponderado · actual"} value={pct(data.commission.knownPoints)}
+              caption="Avance anterior a la liquidación del bono" />
             <MetricCard label="Ponderación · simulación" value={pct(data.projectedCommission.knownPoints)}
               caption="Pronóstico de cierre · puede quedar incompleto" />
             <MetricCard label="Trade-in HHP FP" value={data.commission.tradeIn.actualUnits + " / " + data.commission.tradeIn.targetUnits + " und."}
@@ -92,7 +139,7 @@ export function CommissionsView({ data }: { data: CommercialIntelligence }) {
             result={data.projectedCommission}
             title="Simulador automático · cierre estimado"
             description={"Aplica el modelo " + (data.model === "lineal" ? "lineal" : "plano") +
-              " a importes y a unidades Trade-in; ECO permanece observado hasta contar con un modelo de ratios."}
+              " a importes y a unidades Trade-in. AR y ECO conservan los valores observados."}
           />
           <section className="overflow-x-auto rounded-xl border border-slate-200 bg-white p-5">
             <h2 className="mb-1 font-semibold text-slate-900">Personal activo · avance por caja</h2>
@@ -154,15 +201,17 @@ export function CommissionsView({ data }: { data: CommercialIntelligence }) {
                         ))}
                       </tbody>
                     </table>
+                    <PromoterBonusEstimate result={seller.commission} />
                   </div>
                 </details>
               ))}
             </div>
           </section>
+          <PromoterBonusTable />
           <p className="text-xs leading-5 text-slate-500">
-            Trade-in: cuota en unidades HHP FP; se cuenta si la venta incluye el método de pago Trade-in, incluso en pagos mixtos. Penetración = HHP FP con Trade-in / todos los HHP FP vendidos. Cumplimiento de caja = unidades con Trade-in / cuota en unidades. «Monto de caja» toma S/ 650 como BASE REFERENCIAL del cuadro compartido
-            (35%, 27%, 5%, 13%, 5%, 5%, 10%). No equivale a pago ganado.
-            Fórmula de liquidación monetaria y registro de Trade-in pendientes de validación.
+            Trade-in conserva la cuota en unidades HHP Premium y cuenta también los pagos mixtos.
+            Las columnas de caja muestran la base de cada tipo de promotor multiplicada por el peso del indicador.
+            Los cierres fuera de los intervalos del Excel requieren confirmar el tramo.
           </p>
         </>
       )}

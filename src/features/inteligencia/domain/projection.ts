@@ -176,18 +176,45 @@ export function makeProjection(
 }
 
 export type CommissionKey =
-  | "hhpFp" | "hhpMass" | "tabs" | "acc" | "tradeIn" | "eco" | "scPlus";
+  | "hhpFp" | "hhpMass" | "tabs" | "acc" | "tradeIn" | "ar" | "eco" | "scPlus";
+export const PROMOTER_COMMISSION_BASES = { SES: 700, KIOSKO: 650 } as const;
+export const PROMOTER_BONUS_TIERS = [
+  { tier: 0, label: "Menos de 75%", min: 0, max: 75, factor: 0 },
+  { tier: 1, label: "75,01% a 84%", min: 75.01, max: 84, factor: 346.56 / 700 },
+  { tier: 2, label: "84,05% a 94%", min: 84.05, max: 94, factor: 0.8 },
+  { tier: 3, label: "94,05% a 104%", min: 94.05, max: 104, factor: 1 },
+  { tier: 4, label: "104,05% a 114%", min: 104.05, max: 114, factor: 1.1 },
+  { tier: 5, label: "114,05% a 125%", min: 114.05, max: 125, factor: 1.2 },
+  { tier: 6, label: "Más de 125,5%", min: 125.5, max: 140, factor: 1.3 },
+] as const;
+
+export function promoterBonusAmount(
+  format: keyof typeof PROMOTER_COMMISSION_BASES,
+  factor: number,
+) {
+  return Math.round(PROMOTER_COMMISSION_BASES[format] * factor * 100) / 100;
+}
+
+export function promoterBonusTier(points: number) {
+  const closing = Number(points.toFixed(10)); // Elimina residuos de la suma en coma flotante.
+  return PROMOTER_BONUS_TIERS.find(({ tier, min, max }) => {
+    if (tier === 0) return closing >= min && closing < max;
+    if (tier === 6) return closing > min && closing <= max;
+    return closing >= min && closing <= max;
+  }) ?? null;
+}
 export const COMMISSION_RULES: ReadonlyArray<{
   key: CommissionKey;
   label: string;
   weight: number;
   measure: "S/" | "%";
 }> = [
-  { key: "hhpFp", label: "HHP PREMIUM", weight: 35, measure: "S/" },
-  { key: "hhpMass", label: "HHP OTROS", weight: 27, measure: "S/" },
-  { key: "tabs", label: "TABLET", weight: 5, measure: "S/" },
-  { key: "acc", label: "ACCESORIOS", weight: 13, measure: "S/" },
+  { key: "hhpFp", label: "HHP PREMIUM", weight: 25, measure: "S/" },
+  { key: "hhpMass", label: "HHP MASS", weight: 18, measure: "S/" },
+  { key: "tabs", label: "TABLET", weight: 15, measure: "S/" },
+  { key: "acc", label: "ACCESORIOS", weight: 17, measure: "S/" },
   { key: "tradeIn", label: "Trade in", weight: 5, measure: "%" },
+  { key: "ar", label: "AR", weight: 5, measure: "%" },
   { key: "eco", label: "ECO", weight: 5, measure: "%" },
   { key: "scPlus", label: "SC+", weight: 10, measure: "S/" },
 ] as const;
@@ -195,10 +222,9 @@ export const COMMISSION_RULES: ReadonlyArray<{
 export type CommissionResult = {
   rows: Array<{ key: CommissionKey; label: string; weight: number; measure: string;
     raw: number | null; effective: number | null; points: number | null;
-    referenceCash: number; }>;
+  }>;
   knownPoints: number;
   incomplete: boolean;
-  cashBase: number;
   tradeIn: { actualUnits: number; targetUnits: number; penetrationPct: number | null };
 };
 
@@ -210,13 +236,17 @@ export function calculateCommission(
   tradeInActualUnits: number,
   tradeInTargetUnits: number,
   tradeInPenetration: number | null,
+  arActual: number | null,
+  arTarget: number,
 ): CommissionResult {
-  const cashBase = 650; // Referencia del cuadro SEP 2026, NO importe liquidable.
   const rows = COMMISSION_RULES.map((rule) => {
     let raw: number | null;
     if (rule.key === "tradeIn") {
       raw = tradeInTargetUnits > 0
         ? (tradeInActualUnits / tradeInTargetUnits) * 100 : null;
+    } else if (rule.key === "ar") {
+      raw = arActual !== null && arTarget > 0
+        ? (arActual / arTarget) * 100 : null;
     } else if (rule.key === "eco") {
       raw = ecoActual !== null && ecoTarget > 0
         ? (ecoActual / ecoTarget) * 100 : null;
@@ -229,14 +259,12 @@ export function calculateCommission(
     return {
       key: rule.key, label: rule.label, weight: rule.weight,
       measure: rule.measure, raw, effective, points,
-      referenceCash: Math.round(cashBase * rule.weight) / 100,
     };
   });
   return {
     rows,
     knownPoints: rows.reduce((sum, row) => sum + (row.points ?? 0), 0),
     incomplete: rows.some((row) => row.points === null),
-    cashBase,
     tradeIn: { actualUnits: tradeInActualUnits, targetUnits: tradeInTargetUnits, penetrationPct: tradeInPenetration },
   };
 }

@@ -85,12 +85,17 @@ type MetricDbRow = Omit<CommercialLine, "cantidad" | "subtotal"> & {
   cantidad: number | string; subtotal: number | string;
 };
 
-function calcEco(lines: CommercialLine[]) {
+function calcAttachRates(lines: CommercialLine[]) {
   const hhpTabs = lines.reduce(
     (sum, line) => sum + (line.es_hhp_tabs ? line.cantidad : 0), 0);
   const wea = lines.reduce(
     (sum, line) => sum + (line.es_wea ? line.cantidad : 0), 0);
-  return hhpTabs > 0 ? (wea / hhpTabs) * 100 : null;
+  const accessories = lines.reduce(
+    (sum, line) => sum + (line.es_acc_sin_wea ? line.cantidad : 0), 0);
+  return {
+    eco: hhpTabs > 0 ? (wea / hhpTabs) * 100 : null,
+    ar: hhpTabs > 0 ? (accessories / hhpTabs) * 100 : null,
+  };
 }
 
 async function pagedMetrics(
@@ -351,14 +356,16 @@ export async function loadCommercialIntelligence(
     const general = makeProjection(
       lines, cycle.targets, cycle.startDate, cycle.endDate, tracking.today, model,
     );
-    const ecoActual = calcEco(lines.filter((line) => line.fecha <= tracking.today));
+    const { ar: arActual, eco: ecoActual } = calcAttachRates(lines.filter((line) => line.fecha <= tracking.today));
     const commission = calculateCommission(
       general.actual, general.targets, ecoActual, cycle.targets.ecoPct,
       tradeIn.actual, cycle.targets.tradeInUnits, tradeIn.penetrationPct,
+      arActual, cycle.targets.arPct,
     );
     const projectedCommission = calculateCommission(
       general.projected, general.targets, ecoActual, cycle.targets.ecoPct,
       tradeIn.projected, cycle.targets.tradeInUnits, tradeIn.penetrationPct,
+      arActual, cycle.targets.arPct,
     );
 
     const { data: scPlusPlans, error: scPlusError } = await supabase
@@ -393,7 +400,7 @@ export async function loadCommercialIntelligence(
         const forecast = makeProjection(
           personLines, person.targets, cycle.startDate, cycle.endDate, tracking.today, model,
         );
-        const eco = calcEco(personLines.filter((line) => line.fecha <= tracking.today));
+        const { ar, eco } = calcAttachRates(personLines.filter((line) => line.fecha <= tracking.today));
         const personTradeIn = projectTradeInUnits(
           personLines, tradeInSaleIds, cycle.startDate, cycle.endDate, tracking.today, model,
         );
@@ -407,10 +414,12 @@ export async function loadCommercialIntelligence(
           commission: calculateCommission(
             forecast.actual, forecast.targets, eco, person.targets.ecoPct,
             personTradeIn.actual, person.targets.tradeInUnits, personTradeIn.penetrationPct,
+            ar, person.targets.arPct,
           ),
           projectedCommission: calculateCommission(
             forecast.projected, forecast.targets, eco, person.targets.ecoPct,
             personTradeIn.projected, person.targets.tradeInUnits, personTradeIn.penetrationPct,
+            ar, person.targets.arPct,
           ),
         };
       })

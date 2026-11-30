@@ -8,7 +8,6 @@ import {
 } from "@/features/personal/server/actions";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
-import { SFaceCapture } from "@/features/asistencia/components/sface-capture";
 
 type Person = {
   id: string;
@@ -367,7 +366,6 @@ export function PersonalManagement({
         title={editing ? "Editar persona" : "Nueva persona"}
         onClose={() => setOpen(false)}
       >
-        {editing ? <section className="mb-5 space-y-2 rounded-xl border border-slate-200 p-3"><h3 className="text-sm font-semibold">Registro biométrico</h3>{editing.tiendas.map(store => <SFaceCapture key={store.id} personaId={editing.id} storeId={store.id} management />)}</section> : null}
         <form onSubmit={save} className="space-y-6">
           <section className="space-y-3">
             <h3 className="text-sm font-semibold text-slate-800">

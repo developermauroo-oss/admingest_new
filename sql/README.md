@@ -2,7 +2,9 @@
 
 AdminGes usa SQL manual ejecutado desde **Supabase > SQL Editor**.
 
-Orden actual:
+Para un proyecto Supabase nuevo, ejecuta `ADMINGES_V1_SCHEMA.sql` y después `BOOTSTRAP_FIRST_OWNER.sql`. El esquema consolidado se genera con `node scripts/build-v1-schema.mjs`. Conserva las versiones base hasta 044 y omite los SQL de marcación y biometría.
+
+Orden histórico del núcleo:
 
 ```text
 001_reset_nucleo.sql
@@ -23,7 +25,6 @@ Orden actual:
 016_regalos_acc_wea_precio_cero.sql
 017_sc_plus_intangible.sql
 018_arquitectura_organizacional.sql
-BOOTSTRAP_FIRST_OWNER.sql (manual, inmediatamente después de 018)
 019_roles_permisos_rls.sql
 020_asistencia_estructura.sql
 021_asistencia_motor.sql

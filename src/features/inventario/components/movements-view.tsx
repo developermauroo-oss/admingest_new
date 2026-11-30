@@ -18,7 +18,7 @@ function logicalLocation(warehouse: string | null, location: string | null) {
     warehouse &&
     warehouse.trim().toLowerCase() !== MAIN_WAREHOUSE.toLowerCase()
   ) {
-    return "Tránsito";
+    return [warehouse.trim(), location?.trim()].filter(Boolean).join(" / ");
   }
 
   return location?.trim() || "—";
@@ -60,7 +60,7 @@ function movementLabel(movement: InventoryKardexMovement) {
   }
   if (movement.tipo === "snapshot_inicial") return "Ingreso inicial";
   if (movement.direccion === "entrada") return "Ingreso conciliación";
-  if (movement.clasificacion === "pendiente_venta") return "Salida pendiente";
+  if (movement.clasificacion === "pendiente_venta") return "Salida sin justificar";
   return "Salida conciliación";
 }
 

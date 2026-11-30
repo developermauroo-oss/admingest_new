@@ -1,4 +1,4 @@
-import { AttendanceMarker } from "@/features/asistencia/components/attendance-marker";
+import { redirect } from "next/navigation";
 
 export const dynamic = "force-dynamic";
-export default function AttendancePage() { return <AttendanceMarker />; }
+export default function AttendancePage() { redirect("/asistencia/horario"); }

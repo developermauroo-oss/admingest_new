@@ -1,6 +1,13 @@
 # AdminGes
 
-Núcleo simple para gestión comercial.
+Sistema de gestión comercial con ventas, inventario, cuotas, comisiones y horarios.
+
+## Instalación V1
+
+1. En un proyecto Supabase nuevo, abre SQL Editor y ejecuta [el esquema completo de AdminGes](sql/ADMINGES_V1_SCHEMA.sql).
+2. En **Authentication → Users**, crea la cuenta inicial con correo confirmado. Ejecuta [el SQL del primer Owner](sql/BOOTSTRAP_FIRST_OWNER.sql) tras completar el correo, los nombres y los apellidos. En AdminGes, entra con esa cuenta y crea primero un integrante con puesto y autorización Zonal, luego la zona y la tienda.
+3. Para desarrollo local, copia `.env.example` a `.env.local`, completa las variables y ejecuta `npm ci` y `npm run dev`. Para Vercel, importa el repositorio con `main` como rama de producción y configura esas mismas variables en **Production**. Usa el origen HTTPS de la aplicación para `NEXT_PUBLIC_APP_URL`. Guarda la clave de servidor y la de cifrado como variables privadas. Para generar la clave de cifrado del registro, ejecuta `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"` fuera de Git.
+4. Verifica el acceso del Owner y la primera carga de inventario en el entorno desplegado. Si Vercel devuelve 413 al cargar el Excel, consulta el [límite de tamaño de Vercel Functions](https://vercel.com/docs/errors/function_payload_too_large).
 
 ## Módulos
 
@@ -24,9 +31,7 @@ Núcleo simple para gestión comercial.
   - Gancheras
   - Preciador
 
-No existen roles, zonas, clusters, tiendas ni permisos por alcance en esta etapa.
-
-Supabase Auth mantiene **un solo usuario de acceso**. El personal/promotores vive en `public.personas` y no posee cuenta Auth.
+La cuenta Owner administra zonas, tiendas, personal y permisos. El módulo Asistencia conserva la gestión de horarios.
 
 ## Stack
 
@@ -36,37 +41,6 @@ Supabase Auth mantiene **un solo usuario de acceso**. El personal/promotores viv
 - React Hook Form + Zod
 - SweetAlert2
 - Font Awesome
-
-## Reset de Supabase
-
-Este nuevo núcleo reemplaza completamente el modelo anterior.
-
-Ejecuta manualmente:
-
-```text
-sql/001_reset_nucleo.sql
-```
-
-**Advertencia:** el script elimina los datos anteriores de AdminGes y también los usuarios de Supabase Auth.
-
-Después del reset:
-
-1. Ve a **Supabase > Authentication > Users**.
-2. Crea un único usuario con correo y contraseña.
-3. Configura `.env.local`:
-
-```env
-NEXT_PUBLIC_SUPABASE_URL=https://luazeuykhymxikhrgakf.supabase.co
-NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
-```
-
-4. Ejecuta:
-
-```bash
-npm install
-npm run typecheck
-npm run dev
-```
 
 ## Inventario
 
@@ -80,13 +54,7 @@ El Excel diario es el canon del inventario. Cada carga genera un snapshot candid
 
 ## SQL versionado
 
-No usamos Supabase Migrations. A partir de este reset, el nuevo historial comienza en:
-
-```text
-001_reset_nucleo.sql
-```
-
-Los siguientes cambios usarán `002_...`, `003_...`, etc.
+Las bases existentes se actualizan con los SQL numerados pendientes. El archivo histórico `001_reset_nucleo.sql` elimina datos y usuarios Auth. Para inicializar un proyecto nuevo usa el esquema V1 del inicio de este documento.
 
 
 ## Rutas

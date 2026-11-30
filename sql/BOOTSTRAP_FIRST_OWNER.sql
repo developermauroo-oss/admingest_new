@@ -1,6 +1,6 @@
--- MANUAL ONLY: execute after 018 and before 019 in Supabase SQL Editor.
--- Replace only v_email. No UUID, password, service key, or personal data is stored here.
--- If the account has no name in Auth metadata, this safely stops rather than inventing one.
+-- Run in Supabase SQL Editor after installing ADMINGES_V1_SCHEMA.sql.
+-- Create and confirm the user's email in Authentication first.
+-- Replace v_email and optionally fill v_nombres and v_apellidos.
 begin;
 do $$
 declare
@@ -9,10 +9,11 @@ declare
   v_persona_id uuid;
   v_puesto_id uuid;
   v_full_name text;
-  v_nombres text;
-  v_apellidos text;
+  v_nombres text := '';
+  v_apellidos text := '';
   v_owner_count integer;
 begin
+  perform pg_advisory_xact_lock(hashtext('adminges_first_owner'));
   if v_email = 'REEMPLAZAR_CON_CORREO_VERIFICADO' then
     raise exception 'Replace REEMPLAZAR_CON_CORREO_VERIFICADO with the verified Auth email';
   end if;
@@ -28,19 +29,23 @@ begin
 
   select id into v_persona_id from public.personas where lower(email) = lower(v_email);
   if v_persona_id is null then
-    if v_full_name is null then
-      raise exception 'Auth metadata has no full_name/name for %. Add it or create the persona with real names first', v_email;
+    if nullif(btrim(v_nombres), '') is null and nullif(btrim(v_apellidos), '') is null then
+      v_nombres := split_part(v_full_name, ' ', 1);
+      v_apellidos := trim(substr(v_full_name, length(v_nombres) + 1));
     end if;
-    v_nombres := split_part(v_full_name, ' ', 1);
-    v_apellidos := nullif(trim(substr(v_full_name, length(v_nombres) + 1)), '');
-    if v_apellidos is null then raise exception 'Auth full name must include names and surnames'; end if;
+    if nullif(btrim(v_nombres), '') is null or nullif(btrim(v_apellidos), '') is null then
+      raise exception 'Completa v_nombres y v_apellidos o configura el nombre completo en Auth';
+    end if;
     insert into public.puestos(nombre)
     select 'Administración'
     where not exists (select 1 from public.puestos where lower(nombre)='administración');
     select id into v_puesto_id from public.puestos where lower(nombre)='administración' limit 1;
     insert into public.personas(puesto_id,nombres,apellidos,email,is_active)
-    values(v_puesto_id,v_nombres,v_apellidos,lower(v_email),true)
+    values(v_puesto_id,btrim(v_nombres),btrim(v_apellidos),lower(v_email),true)
     returning id into v_persona_id;
+  end if;
+  if not exists (select 1 from public.personas where id=v_persona_id and is_active) then
+    raise exception 'La persona vinculada debe estar activa';
   end if;
 
   if exists (select 1 from public.user_profiles where user_id=v_user_id or persona_id=v_persona_id) then

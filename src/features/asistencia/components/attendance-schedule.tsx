@@ -138,7 +138,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
   const [notice, setNotice] = useState("");
   const [saving, setSaving] = useState(false);
   const days = useMemo(() => makeWeek(weekStart), [weekStart]);
-  // Temporalmente se permite editar semanas pasadas para pruebas de marcación.
+  // Temporalmente se permite editar semanas pasadas.
   const editable = true;
   const isEdit = mode === "edit";
   const team = active.filter(

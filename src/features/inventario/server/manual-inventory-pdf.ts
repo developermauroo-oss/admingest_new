@@ -50,7 +50,7 @@ function fitSize(value: string, preferred: number, maxWidth: number) {
 
 /**
  * Crea un PDF vectorial con UNA página A4; el tamaño de fuente se ajusta
- * al grupo más largo y al ancho disponible. No se recortan SKU ni filas.
+ * al grupo más largo y al ancho disponible. Las descripciones largas se recortan.
  */
 export function generateManualInventoryPdf(
   data: ManualInventoryData,
@@ -120,11 +120,22 @@ export function generateManualInventoryPdf(
       const item = skuItems[row];
       if (!item) continue;
 
-      const description = item.sku + " - " + item.name;
-      const fontSize = fitSize(description,
-        Math.min(7.1, Math.max(1.5, rowH - 1.5)), productW - 4.5);
+      const prefix = item.sku + " - ";
+      const maxWidth = productW - 5;
+      const fontSize = fitSize(prefix,
+        Math.min(7.1, Math.max(1.5, rowH - 1.5)), maxWidth);
+      let name = item.name;
+      if (fitSize(prefix + name, fontSize, maxWidth) < fontSize) {
+        while (name && fitSize(prefix + name + "...", fontSize, maxWidth) < fontSize) {
+          name = name.slice(0, -1);
+        }
+        name = name ? name.trimEnd() + "..." : "";
+      }
       const baseline = bottom + (rowH - fontSize) / 2 + 0.65;
-      text(description, x + 2.5, baseline, fontSize);
+      // Recorte de seguridad para que ninguna letra invada la columna de stock.
+      add(`q ${point(x + 2)} ${point(bottom)} ${point(productW - 4)} ${point(rowH)} re W n`);
+      text(prefix + name, x + 2.5, baseline, fontSize);
+      add("Q");
       const stockLabel = String(item.expected);
       const stockFont = fitSize(stockLabel, Math.min(7.5, rowH - 1.1), stockW - 3);
       text(stockLabel, x + productW + (stockW - stockLabel.length * stockFont * 0.55) / 2,
