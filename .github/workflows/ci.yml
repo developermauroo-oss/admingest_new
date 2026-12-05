@@ -26,6 +26,9 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
+      - name: Test printing tools
+        run: node --experimental-strip-types --test tests/tools-labels.test.mjs
+
       - name: Typecheck
         run: npm run typecheck
 
