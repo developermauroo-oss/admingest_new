@@ -1,5 +1,7 @@
 "use client";
 
+import { requestErrorMessage, requestSignal } from "@/lib/request-feedback";
+
 import { faPlus, faTrash } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { useRouter } from "next/navigation";
@@ -11,6 +13,7 @@ async function request(
   body: unknown,
 ) {
   const response = await fetch("/api/ventas/metodos-pago", {
+    signal: requestSignal(),
     method,
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
@@ -48,7 +51,8 @@ export function PaymentMethodsManager({
       router.refresh();
     } catch (error) {
       setMessage(
-        error instanceof Error ? error.message : "No se pudo guardar el cambio.",
+        requestErrorMessage(error, "No se pudo guardar el cambio.",
+          "No se recibió confirmación. Recarga la vista para comprobar si se guardó el cambio."),
       );
     } finally {
       setBusy("");

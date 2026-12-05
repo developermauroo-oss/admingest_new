@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { ActionMessage } from "@/components/ui/action-message";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
+import { requestErrorMessage, requestSignal } from "@/lib/request-feedback";
 import {
   parseSettlementAmount,
   settlementMoney,
@@ -13,12 +14,16 @@ import {
 } from "@/features/ventas/domain/sales-day-settlement";
 
 async function readSettlement(url: string, signal?: AbortSignal): Promise<SettlementReadResult> {
-  const response = await fetch(url, { signal, cache: "no-store" });
+  const response = await fetch(url, { signal: requestSignal(30_000, signal), cache: "no-store" });
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     throw new Error(body?.message ?? "No se pudo cargar la liquidación.");
   }
-  return response.json();
+  const result = await response.json();
+  if (!result || typeof result !== "object" || !("saved" in result) || !("snapshot" in result)) {
+    throw new SyntaxError("Respuesta de liquidación incompleta.");
+  }
+  return result;
 }
 
 export function SalesDaySettlementModal({
@@ -39,6 +44,7 @@ export function SalesDaySettlementModal({
   const [error, setError] = useState("");
   const [editing, setEditing] = useState(false);
   const [loadingEditor, setLoadingEditor] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const { saved, snapshot } = result ?? { saved: null, snapshot: null };
 
   useEffect(() => {
@@ -49,13 +55,13 @@ export function SalesDaySettlementModal({
         if (!controller.signal.aborted) setResult(loaded);
       } catch (cause) {
         if (!controller.signal.aborted) {
-          setError(cause instanceof Error ? cause.message : "No se pudo cargar la liquidación.");
+          setError(requestErrorMessage(cause, "No se pudo cargar la liquidación."));
         }
       }
     }
     void load();
     return () => controller.abort();
-  }, [url]);
+  }, [url, loadAttempt]);
 
   const entries = snapshot?.methods.map((method) => ({
     ...method, collectedCents: parseSettlementAmount(draft[method.code] ?? ""),
@@ -81,7 +87,7 @@ export function SalesDaySettlementModal({
       })));
       setEditing(true);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "No se pudo abrir la liquidación para editar.");
+      setError(requestErrorMessage(cause, "No se pudo abrir la liquidación para editar."));
     } finally {
       setLoadingEditor(false);
     }
@@ -109,6 +115,7 @@ export function SalesDaySettlementModal({
     try {
       const response = await fetch(url, {
         method: "POST",
+        signal: requestSignal(),
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           revision: saved?.revision ?? null,
@@ -124,7 +131,8 @@ export function SalesDaySettlementModal({
       setResult({ saved: updated, snapshot: null });
       setEditing(false);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "No se pudo generar la liquidación.");
+      setError(requestErrorMessage(cause, "No se pudo generar la liquidación.",
+        "No se recibió confirmación. Vuelve a abrir la liquidación para revisar si quedó guardada."));
     } finally {
       setSaving(false);
     }
@@ -151,9 +159,20 @@ export function SalesDaySettlementModal({
 
   return (
     <Modal key="form" open title={editing ? "Editar liquidación" : "Liquidación de tiendas Samsung"} onClose={closeForm}
-      maxWidthClassName="max-w-3xl">
+      canClose={!saving} maxWidthClassName="max-w-3xl">
       {error ? <ActionMessage className="mb-3" state={{ ok: false, message: error }} /> : null}
       {!snapshot && !error ? <p role="status" className="text-sm text-slate-500">Cargando la liquidación…</p> : null}
+      {!snapshot ? (
+        <div className="mt-3 flex justify-end gap-2">
+          <Button variant="secondary" onClick={closeForm}>Cerrar</Button>
+          {error ? (
+            <Button onClick={() => {
+              setError("");
+              setLoadAttempt((attempt) => attempt + 1);
+            }}>Volver a cargar</Button>
+          ) : null}
+        </div>
+      ) : null}
       {snapshot ? (
         <form onSubmit={saveSettlement} className="space-y-4">
           <div>

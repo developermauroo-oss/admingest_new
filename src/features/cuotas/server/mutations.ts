@@ -7,8 +7,8 @@ export type DailyQuotaMutationResult =
   | { ok: false; message: string };
 
 function friendlyError(message: string) {
-  if (message.includes("QUOTA_DAY_LOCKED")) {
-    return "La cuota ya fue aplicada a una jornada y no puede modificarse.";
+  if (message.includes("QUOTA_WRITE_REQUIRED")) {
+    return "Tu perfil no tiene permiso para editar cuotas.";
   }
 
   if (message.includes("INVALID_DAILY_TARGETS")) {

@@ -38,7 +38,7 @@ function mapQuota(
     origen: string;
     updated_at: string;
   },
-  journey?: { configurada: boolean; estado: string } | null,
+  journey?: { id: string; estado: string } | null,
 ): DailyQuotaRecord {
   return {
     id: row.id,
@@ -49,7 +49,7 @@ function mapQuota(
       scPlus: Number(row.cuota_sc_plus),
     },
     origin: row.origen === "apertura" ? "apertura" : "manual",
-    locked: Boolean(journey?.configurada),
+    journeyId: journey?.id ?? null,
     journeyStatus:
       journey?.estado === "abierta" || journey?.estado === "cerrada"
         ? journey.estado
@@ -160,12 +160,12 @@ export async function loadDailyQuotaPage(
         .limit(90),
       supabase
         .from("jornadas_venta")
-        .select("fecha, configurada, estado")
+        .select("id, fecha, estado")
         .order("fecha", { ascending: false })
         .limit(120),
       supabase
         .from("jornadas_venta")
-        .select("id, configurada, estado")
+        .select("id, estado")
         .eq("fecha", date)
         .maybeSingle(),
     ]);
@@ -191,23 +191,14 @@ export async function loadDailyQuotaPage(
   const journeysByDate = new Map(
     (journeysResult.data ?? []).map((journey) => [
       journey.fecha,
-      {
-        configurada: Boolean(journey.configurada),
-        estado: journey.estado,
-      },
+      journey,
     ]),
   );
 
   const quota = selectedResult.data
     ? mapQuota(
         selectedResult.data,
-        journeysByDate.get(selectedResult.data.fecha) ??
-          (selectedJourneyResult.data
-            ? {
-                configurada: Boolean(selectedJourneyResult.data.configurada),
-                estado: selectedJourneyResult.data.estado,
-              }
-            : null),
+        selectedJourneyResult.data,
       )
     : null;
 
@@ -221,7 +212,11 @@ export async function loadDailyQuotaPage(
     const day = await loadSalesDayById(selectedJourneyResult.data.id);
 
     if (day?.schemaReady) {
-      progress = day.teamProgress;
+      progress = {
+        amt: metric(day.teamProgress.amt.actual, quota?.values.amt ?? day.teamProgress.amt.target),
+        laminas: metric(day.teamProgress.laminas.actual, quota?.values.laminas ?? day.teamProgress.laminas.target),
+        scPlus: metric(day.teamProgress.scPlus.actual, quota?.values.scPlus ?? day.teamProgress.scPlus.target),
+      };
     }
   }
 

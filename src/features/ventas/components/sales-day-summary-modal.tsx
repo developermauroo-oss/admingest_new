@@ -128,7 +128,7 @@ export function SalesDaySummaryModal({
 
   if (!open) return null;
 
-  const general = buildSummaryRow(data.teamProgress, data.totals);
+  const general = buildSummaryRow(data.teamProgress, data.totals, data.ar, data.eco);
   const { amt, scPlus, laminas } = data.teamProgress;
   const teamActual = amt.actual + scPlus.actual + laminas.actual;
   const teamTarget = amt.target + scPlus.target + laminas.target;
@@ -136,7 +136,7 @@ export function SalesDaySummaryModal({
   const teamStyle = toneStyles[progressTone(teamPercent, teamTarget)];
 
   const display = (value: number | null) =>
-    value === null ? "—" : value.toFixed(2);
+    value === null ? "—" : value.toFixed(2) + "%";
 
   const ranked = data.staff
     .filter((person) => person.sellsToday || person.salesCount > 0)

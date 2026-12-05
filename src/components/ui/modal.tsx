@@ -9,6 +9,7 @@ type ModalProps = {
   title: string;
   description?: string;
   onClose: () => void;
+  canClose?: boolean;
   children: ReactNode;
   maxWidthClassName?: string;
   variant?: "default" | "report";
@@ -76,8 +77,8 @@ export function ModalCloseConfirmation({
   );
 }
 
-export function Modal({ open, onClose, ...props }: ModalProps) {
-  const { layerRef, requestClose, confirmation } = useModalDismiss(open, onClose);
+export function Modal({ open, onClose, canClose = true, ...props }: ModalProps) {
+  const { layerRef, requestClose, confirmation } = useModalDismiss(open, onClose, canClose);
   if (!open) return null;
 
   return (
@@ -86,7 +87,7 @@ export function Modal({ open, onClose, ...props }: ModalProps) {
         {...props}
         layerRef={layerRef}
         inactive={confirmation.open}
-        onClose={onClose}
+        onClose={() => { if (canClose) onClose(); }}
         onDismiss={requestClose}
       />
       <ModalCloseConfirmation {...confirmation} />

@@ -8,6 +8,7 @@ export type MonthlyQuotaMutationResult =
 
 function friendlyError(message: string) {
   const rules: Array<[string, string]> = [
+    ["QUOTA_WRITE_REQUIRED", "Tu perfil no tiene permiso para editar cuotas."],
     [
       "COMMERCIAL_CYCLE_OVERLAP",
       "El rango seleccionado se cruza con otro ciclo comercial.",

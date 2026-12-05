@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Modal } from "@/components/ui/modal";
+import { requestErrorMessage, requestSignal } from "@/lib/request-feedback";
 import type { ManualInventoryLocation } from "@/features/inventario/server/manual-inventory";
 
 type Orientation = "landscape" | "portrait";
@@ -23,6 +24,9 @@ export function ManualInventoryDialog({
   const [smallFont, setSmallFont] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const request = useRef<AbortController | null>(null);
+
+  useEffect(() => () => request.current?.abort(), []);
 
   useEffect(() => {
     if (!pdfUrl) return;
@@ -34,14 +38,18 @@ export function ManualInventoryDialog({
   ) ?? options[0];
 
   function closeAll() {
-    if (loading) return;
+    request.current?.abort();
+    request.current = null;
+    setLoading(false);
     setPdfUrl(null);
     setError("");
     onClose();
   }
 
   async function generate() {
-    if (!option || loading) return;
+    if (!option || request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
     setLoading(true);
     setError("");
     try {
@@ -52,21 +60,28 @@ export function ManualInventoryDialog({
       });
       const response = await fetch("/api/inventario/manual/pdf?" + params, {
         cache: "no-store",
+        signal: requestSignal(45_000, controller.signal),
       });
       if (!response.ok) {
         const body = await response.json().catch(() => ({})) as { message?: string };
         throw new Error(body.message ?? "No se pudo generar el PDF.");
       }
       const blob = await response.blob();
+      if (controller.signal.aborted) return;
       if (!blob.type.includes("pdf") || blob.size === 0) {
         throw new Error("El servidor no devolvió un PDF válido.");
       }
       setSmallFont(Number(response.headers.get("X-Inventory-Min-Font-Size") ?? 10) < 4.5);
       setPdfUrl(URL.createObjectURL(blob));
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "No se pudo generar el PDF.");
+      if (!controller.signal.aborted) {
+        setError(requestErrorMessage(failure, "No se pudo generar el PDF."));
+      }
     } finally {
-      setLoading(false);
+      if (request.current === controller) {
+        request.current = null;
+        if (!controller.signal.aborted) setLoading(false);
+      }
     }
   }
 
@@ -151,7 +166,6 @@ export function ManualInventoryDialog({
           <div className="flex justify-end gap-2 border-t border-slate-200 pt-4">
             <button
               type="button"
-              disabled={loading}
               onClick={closeAll}
               className="h-10 rounded-lg border border-slate-200 px-4 text-sm font-medium text-slate-600"
             >

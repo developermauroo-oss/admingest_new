@@ -16,7 +16,6 @@ function friendlyError(message: string) {
     ["ONLY_CURRENT_DAY", "Solo se puede operar la jornada del día actual."],
     ["DAY_ALREADY_CLOSED", "La jornada de hoy ya fue cerrada."],
     ["DAY_ALREADY_CONFIGURED", "La jornada de hoy ya está configurada."],
-    ["ANOTHER_DAY_OPEN", "Existe otra jornada abierta. Ciérrala primero."],
     ["DAY_NOT_OPEN", "La jornada no está abierta o no fue configurada."],
     ["DAY_NOT_CONFIGURED", "La jornada no está configurada para cierre formal."],
     ["DAY_REPORT_ALREADY_EXISTS", "El reporte de cierre ya existe."],

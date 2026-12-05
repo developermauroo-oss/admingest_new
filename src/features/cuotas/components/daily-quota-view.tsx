@@ -1,5 +1,7 @@
 "use client";
 
+import { requestErrorMessage, requestSignal } from "@/lib/request-feedback";
+
 import {
   faCoins,
   faLayerGroup,
@@ -43,7 +45,6 @@ export function DailyQuotaView({ data }: { data: DailyQuotaPageData }) {
   );
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
-  // Fecha de hoy (Lima), fijada al montar: define qué cuotas siguen siendo editables.
   const [today] = useState(() =>
     new Date().toLocaleDateString("en-CA", { timeZone: "America/Lima" }),
   );
@@ -56,10 +57,9 @@ export function DailyQuotaView({ data }: { data: DailyQuotaPageData }) {
     );
   }
 
-  const locked = Boolean(data.quota?.locked);
 
   function applySuggestion() {
-    if (!data.suggestion || locked) return;
+    if (!data.suggestion) return;
 
     setAmt(String(data.suggestion.values.amt));
     setLaminas(String(data.suggestion.values.laminas));
@@ -68,7 +68,7 @@ export function DailyQuotaView({ data }: { data: DailyQuotaPageData }) {
   }
 
   async function save() {
-    if (locked) return;
+    if (saving) return;
 
     if (amt.trim() === "" || laminas.trim() === "" || scPlus.trim() === "") {
       setMessage("Ingresa AMT, Láminas y SC+.");
@@ -96,6 +96,7 @@ export function DailyQuotaView({ data }: { data: DailyQuotaPageData }) {
 
     try {
       const response = await fetch("/api/cuotas/diaria", {
+        signal: requestSignal(),
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -116,9 +117,8 @@ export function DailyQuotaView({ data }: { data: DailyQuotaPageData }) {
       router.refresh();
     } catch (error) {
       setMessage(
-        error instanceof Error
-          ? error.message
-          : "No se pudo guardar la cuota diaria.",
+        requestErrorMessage(error, "No se pudo guardar la cuota diaria.",
+          "No se recibió confirmación. Recarga la vista para comprobar si se guardó el cambio."),
       );
     } finally {
       setSaving(false);
@@ -167,31 +167,18 @@ export function DailyQuotaView({ data }: { data: DailyQuotaPageData }) {
                 Cuota del {formatDate(data.date)}
               </p>
               <p className="mt-0.5 text-xs text-slate-400">
-                {locked
-                  ? "Aplicada a una jornada: queda bloqueada para conservar el histórico."
+                {data.quota?.journeyStatus === "cerrada"
+                  ? "Puedes editar la cuota. El reporte conserva la meta del cierre."
                   : data.quota
-                    ? "Editable mientras el día no haya sido abierto."
+                    ? "La cuota se puede actualizar aunque la jornada esté abierta."
                     : "Todavía no hay una cuota registrada para esta fecha."}
               </p>
             </div>
 
-            {data.quota ? (
-              <span
-                className={
-                  "shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide " +
-                  (locked
-                    ? "bg-slate-100 text-slate-500"
-                    : "bg-indigo-50 text-indigo-700")
-                }
-              >
-                {locked
-                  ? data.quota.journeyStatus === "cerrada"
-                    ? "Aplicada · día cerrado"
-                    : "Aplicada · día abierto"
-                  : data.quota.origin === "manual"
-                    ? "Manual"
-                    : "Desde apertura"}
-              </span>
+            {data.quota?.journeyId ? (
+              <Link href={"/ventas/dias/" + data.quota.journeyId} className="text-xs font-semibold text-indigo-700 hover:underline">
+                Ver jornada
+              </Link>
             ) : null}
           </div>
 
@@ -213,7 +200,7 @@ export function DailyQuotaView({ data }: { data: DailyQuotaPageData }) {
                 type="number"
                 min="0"
                 step="0.01"
-                disabled={locked}
+                disabled={saving}
                 value={amt}
                 onChange={(event) => setAmt(event.target.value)}
                 placeholder="S/ 0.00"
@@ -228,7 +215,7 @@ export function DailyQuotaView({ data }: { data: DailyQuotaPageData }) {
                 type="number"
                 min="0"
                 step="0.01"
-                disabled={locked}
+                disabled={saving}
                 value={laminas}
                 onChange={(event) => setLaminas(event.target.value)}
                 placeholder="S/ 0.00"
@@ -243,7 +230,7 @@ export function DailyQuotaView({ data }: { data: DailyQuotaPageData }) {
                 type="number"
                 min="0"
                 step="0.01"
-                disabled={locked}
+                disabled={saving}
                 value={scPlus}
                 onChange={(event) => setScPlus(event.target.value)}
                 placeholder="S/ 0.00"
@@ -255,7 +242,7 @@ export function DailyQuotaView({ data }: { data: DailyQuotaPageData }) {
           <div className="mt-4 flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={locked || saving}
+              disabled={saving}
               onClick={save}
               className="h-10 min-w-0 flex-1 whitespace-nowrap rounded-lg bg-slate-900 px-5 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400"
             >
@@ -269,7 +256,7 @@ export function DailyQuotaView({ data }: { data: DailyQuotaPageData }) {
             {data.suggestion ? (
               <button
                 type="button"
-                disabled={locked || saving}
+                disabled={saving}
                 onClick={applySuggestion}
                 className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-indigo-200 bg-indigo-50 px-4 text-sm font-medium text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-40"
               >
@@ -307,12 +294,12 @@ export function DailyQuotaView({ data }: { data: DailyQuotaPageData }) {
                 ))}
               </div>
             </div>
-          ) : !locked ? (
+          ) : (
             <p className="mt-3 text-xs text-amber-700">
               No existe una sugerencia para esta fecha. Verifica que esté
               dentro de un mes comercial con su cuota mensual registrada.
             </p>
-          ) : null}
+          )}
         </section>
 
         <section className={`${cardClass} flex flex-col lg:col-span-2`}>
@@ -357,7 +344,7 @@ export function DailyQuotaView({ data }: { data: DailyQuotaPageData }) {
             Cuotas registradas
           </p>
           <p className="text-[11px] text-slate-400">
-            Se pueden editar las cuotas de hoy en adelante.
+            Selecciona una fecha para editar su cuota.
           </p>
         </div>
 
@@ -384,7 +371,6 @@ export function DailyQuotaView({ data }: { data: DailyQuotaPageData }) {
             </thead>
             <tbody>
               {data.history.map((row) => {
-                const canEdit = row.date >= today && !row.locked;
                 const selected = row.date === data.date;
 
                 return (
@@ -413,43 +399,17 @@ export function DailyQuotaView({ data }: { data: DailyQuotaPageData }) {
                       {row.origin === "manual" ? "Manual" : "Apertura"}
                     </td>
                     <td className="border-b border-slate-200 px-4 py-3.5">
-                      <span
-                        className={
-                          "rounded-full px-2 py-1 text-[10px] font-semibold " +
-                          (row.locked
-                            ? "bg-slate-100 text-slate-500"
-                            : "bg-indigo-50 text-indigo-700")
-                        }
-                      >
-                        {row.locked
-                          ? row.journeyStatus === "cerrada"
-                            ? "Día cerrado"
-                            : "Aplicada"
-                          : "Editable"}
+                      <span className="rounded-full bg-slate-100 px-2 py-1 text-[10px] font-semibold text-slate-600">
+                        {row.journeyStatus === "cerrada" ? "Día cerrado" : row.journeyStatus === "abierta" ? "Día abierto" : "Programada"}
                       </span>
                     </td>
                     <td className="border-b border-slate-200 px-4 py-3.5 text-right">
-                      {canEdit ? (
-                        <Link
-                          href={"/cuotas/diaria?fecha=" + row.date}
-                          className="inline-flex h-8 items-center rounded-lg border border-indigo-200 bg-indigo-50 px-3 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100"
-                        >
-                          Editar
-                        </Link>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled
-                          title={
-                            row.locked
-                              ? "Cuota aplicada a una jornada: no se puede editar."
-                              : "Solo se pueden editar cuotas de hoy en adelante."
-                          }
-                          className="inline-flex h-8 cursor-not-allowed items-center rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-300"
-                        >
-                          Editar
-                        </button>
-                      )}
+                      <Link
+                        href={"/cuotas/diaria?fecha=" + row.date}
+                        className="inline-flex h-8 items-center rounded-lg border border-indigo-200 bg-indigo-50 px-3 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100"
+                      >
+                        Editar
+                      </Link>
                     </td>
                   </tr>
                 );

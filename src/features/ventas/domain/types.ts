@@ -48,6 +48,8 @@ export type SalesPersonOption = {
 };
 
 export type SalesStaffMember = SalesPersonOption & {
+  ar: number | null;
+  eco: number | null;
   available: boolean;
   sellsToday: boolean;
   scheduledTime: string | null;
@@ -127,12 +129,14 @@ export type SalesDayData = {
   schemaMessage?: string;
   date: string;
   journey: SalesJourney | null;
-  blockingOpenDay: OpenSalesDayReference | null;
+  previousOpenDay: OpenSalesDayReference | null;
   people: SalesPersonOption[];
   staff: SalesStaffMember[];
   catalog: SalesCatalogItem[];
   sellerCount: number;
   teamProgress: SalesProgress;
+  ar: number | null;
+  eco: number | null;
   groupUnits: SalesClosureGroupUnits;
   closureReport: SalesClosureReport | null;
   totals: {

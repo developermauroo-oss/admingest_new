@@ -1,6 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { requestErrorMessage, requestSignal } from "@/lib/request-feedback";
+
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   commercialEndDate,
@@ -57,6 +59,8 @@ export function MonthlyCycleForm({
   const router = useRouter();
   const [startDate, setStartDate] = useState(selected?.startDate ?? today);
   const [weeks, setWeeks] = useState<MonthlyCycleWeeks>(selected?.weeks ?? 4);
+  const commercialDays = weeks * 7;
+  const endDate = commercialEndDate(startDate, weeks);
   const [hhpFp, setHhpFp] = useState(
     selected ? String(selected.targets.hhpFp) : "",
   );
@@ -87,7 +91,7 @@ export function MonthlyCycleForm({
       people.map((person) => [
         person.id,
         selected?.sellers.find((seller) => seller.id === person.id)?.days ??
-        (selected?.commercialDays ?? 28),
+        (selected ? 0 : commercialDays),
       ]),
     ),
   );
@@ -95,60 +99,27 @@ export function MonthlyCycleForm({
   const [message, setMessage] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  const commercialDays = weeks * 7;
-  const endDate = commercialEndDate(startDate, weeks);
-
-  const targets = useMemo(() => {
-    const base = {
-      hhpFp: numeric(hhpFp),
-      hhpMass: numeric(hhpMass),
-      tabs: numeric(tabs),
-      acc: numeric(acc),
-    };
-
-    return {
-      ...base,
-      amt: monthlyAmt(base),
-      scPlus: numeric(scPlus),
-      laminas: numeric(laminas),
-      arPct: numeric(arPct),
-      ecoPct: numeric(ecoPct),
-      tradeInUnits: numeric(tradeInUnits),
-    };
-  }, [hhpFp, hhpMass, tabs, acc, scPlus, laminas, arPct, ecoPct, tradeInUnits]);
-
-  const weightedPeople = useMemo(
-    () =>
-      people.map((person) => ({
-        id: person.id,
-        days: days[person.id] ?? commercialDays,
-      })),
-    [commercialDays, days, people],
-  );
+  const base = { hhpFp: numeric(hhpFp), hhpMass: numeric(hhpMass), tabs: numeric(tabs), acc: numeric(acc) };
+  const targets = {
+    ...base,
+    amt: monthlyAmt(base),
+    scPlus: numeric(scPlus),
+    laminas: numeric(laminas),
+    arPct: numeric(arPct),
+    ecoPct: numeric(ecoPct),
+    tradeInUnits: numeric(tradeInUnits),
+  };
+  const weightedPeople = people.map((person) => ({
+    id: person.id,
+    days: days[person.id] ?? commercialDays,
+  }));
 
   const totalPersonDays = weightedPeople.reduce(
     (sum, person) => sum + person.days,
     0,
   );
 
-  const allocations = useMemo(
-    () =>
-      distributeMonthlyTargets(
-        {
-          hhpFp: targets.hhpFp,
-          hhpMass: targets.hhpMass,
-          tabs: targets.tabs,
-          acc: targets.acc,
-          scPlus: targets.scPlus,
-          laminas: targets.laminas,
-          arPct: targets.arPct,
-          ecoPct: targets.ecoPct,
-          tradeInUnits: targets.tradeInUnits,
-        },
-        weightedPeople,
-      ),
-    [targets, weightedPeople],
-  );
+  const allocations = distributeMonthlyTargets(targets, weightedPeople);
 
   /**
    * Desglose por línea de cada persona. Usa el valor que entrega la
@@ -177,7 +148,6 @@ export function MonthlyCycleForm({
   function changeWeeks(next: MonthlyCycleWeeks) {
     const oldCommercialDays = commercialDays;
     const nextCommercialDays = next * 7;
-
     setWeeks(next);
     setDays((current) =>
       Object.fromEntries(
@@ -260,6 +230,7 @@ export function MonthlyCycleForm({
 
     try {
       const response = await fetch("/api/cuotas/mensual", {
+        signal: requestSignal(),
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -296,9 +267,8 @@ export function MonthlyCycleForm({
       router.refresh();
     } catch (error) {
       setMessage(
-        error instanceof Error
-          ? error.message
-          : "No se pudo guardar la cuota mensual.",
+        requestErrorMessage(error, "No se pudo guardar la cuota mensual.",
+          "No se recibió confirmación. Recarga la vista para comprobar si se guardó el cambio."),
       );
     } finally {
       setSaving(false);
@@ -320,7 +290,7 @@ export function MonthlyCycleForm({
       <div className="grid gap-4 lg:grid-cols-3">
         <section className={`${cardClass} flex flex-col`}>
           <CardHeader
-            title={selected ? "Editar ciclo comercial" : "Nuevo ciclo comercial"}
+            title={selected ? "Editar cuota mensual" : "Nueva cuota mensual"}
             action={
               selected ? (
                 <button
@@ -589,8 +559,8 @@ export function MonthlyCycleForm({
             {saving
               ? "Guardando..."
               : selected
-                ? "Actualizar ciclo"
-                : "Guardar ciclo"}
+                ? "Actualizar cuota mensual"
+                : "Guardar cuota mensual"}
           </button>
         </div>
       </section>

@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 
 const directory = new URL("../sql/", import.meta.url);
-const versions = Array.from({ length: 44 }, (_, index) => index + 1)
+const versions = Array.from({ length: 47 }, (_, index) => index + 1)
   .filter((version) => ![20, 21, 35, 36, 37, 38, 39].includes(version));
 const files = readdirSync(directory);
 let dailyQuotaTrigger;

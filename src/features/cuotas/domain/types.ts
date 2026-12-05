@@ -11,7 +11,7 @@ export type DailyQuotaRecord = {
   date: string;
   values: DailyQuotaValues;
   origin: "manual" | "apertura";
-  locked: boolean;
+  journeyId: string | null;
   journeyStatus: "abierta" | "cerrada" | null;
   updatedAt: string;
 };

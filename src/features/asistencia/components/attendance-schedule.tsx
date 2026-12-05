@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
 import { Modal } from "@/components/ui/modal";
+import { isUnconfirmedResponse, requestErrorMessage, waitForResponse } from "@/lib/request-feedback";
 import {
   loadWeeklySchedule,
   saveWeeklySchedule,
@@ -19,7 +20,7 @@ type Employee = {
 type Kind = "A" | "C" | "AC" | "D" | "P" | "VAC" | "LIC";
 type Entry = { kind: Kind; start?: string; end?: string; hasBreak?: boolean };
 type CustomTarget = { employeeId: string; day: Date } | null;
-type Mode = "loading" | "view" | "edit";
+type Mode = "loading" | "view" | "edit" | "error";
 type ViewBy = "type" | "hours";
 type LoadResult = Awaited<ReturnType<typeof loadWeeklySchedule>>;
 
@@ -137,6 +138,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
   });
   const [notice, setNotice] = useState("");
   const [saving, setSaving] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const days = useMemo(() => makeWeek(weekStart), [weekStart]);
   // Temporalmente se permite editar semanas pasadas.
   const editable = true;
@@ -181,7 +183,12 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
     days.every((day) => ["VAC", "LIC"].includes(entry(id, day).kind));
 
   const applyLoaded = (result: LoadResult) => {
-    if (!result.ok || !result.schedule) {
+    if (!result.ok) {
+      setNotice("No se pudo cargar el horario.");
+      setMode("error");
+      return;
+    }
+    if (!result.schedule) {
       setEntries({});
       setHasCapa(false);
       setHasSaved(false);
@@ -231,13 +238,17 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
   useEffect(() => {
     if (!storeId || storeId === "all") return;
     let current = true;
-    loadWeeklySchedule({ storeId, weekStart }).then((result) => {
+    waitForResponse(loadWeeklySchedule({ storeId, weekStart })).then((result) => {
       if (current) applyLoaded(result);
+    }).catch((error: unknown) => {
+      if (!current) return;
+      setNotice(requestErrorMessage(error, "No se pudo cargar el horario."));
+      setMode("error");
     });
     return () => {
       current = false;
     };
-  }, [storeId, weekStart]);
+  }, [storeId, weekStart, loadAttempt]);
 
   const openCustom = (employeeId: string, day: Date) => {
     const current = entry(employeeId, day);
@@ -258,6 +269,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
     setTarget(null);
   };
   const save = async () => {
+    if (saving) return;
     if (!storeId || storeId === "all") {
       setNotice("Selecciona una tienda para guardar.");
       return;
@@ -274,39 +286,43 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
       return;
     }
     setSaving(true);
-    const result = await saveWeeklySchedule({
-      storeId,
-      weekStart: dateValue(days[0]),
-      hasCapa,
-      entries: team.flatMap((employee) =>
-        days.map((day) => {
-          const item = entry(employee.id, day);
-          return {
-            personaId: employee.id,
-            date: dateValue(day),
-            kind: item.kind,
-            start: item.start ?? null,
-            end: item.end ?? null,
-            hasBreak: Boolean(item.hasBreak),
-            hours: duration(item),
-          };
-        }),
-      ),
-    });
-    setNotice(result.message);
-    if ((result as { ok?: boolean }).ok !== false) {
-      const fresh = await loadWeeklySchedule({
+    try {
+      const result = await waitForResponse(saveWeeklySchedule({
         storeId,
         weekStart: dateValue(days[0]),
-      });
-      if (fresh.ok && fresh.schedule) applyLoaded(fresh);
+        hasCapa,
+        entries: team.flatMap((employee) =>
+          days.map((day) => {
+            const item = entry(employee.id, day);
+            return {
+              personaId: employee.id,
+              date: dateValue(day),
+              kind: item.kind,
+              start: item.start ?? null,
+              end: item.end ?? null,
+              hasBreak: Boolean(item.hasBreak),
+              hours: duration(item),
+            };
+          }),
+        ),
+      }));
+      setNotice(result.message);
+      if (result.ok) {
+        setMode("loading");
+        setLoadAttempt((attempt) => attempt + 1);
+      }
+    } catch (error) {
+      setNotice(requestErrorMessage(error, "No se pudo guardar el horario.",
+        "No se recibió confirmación. Recarga el horario para comprobar si se guardó."));
+      if (isUnconfirmedResponse(error)) setMode("error");
+    } finally {
+      setSaving(false);
     }
-    setSaving(false);
   };
-  const cancelEdit = async () => {
+  const reloadSchedule = () => {
     setNotice("");
     setMode("loading");
-    applyLoaded(await loadWeeklySchedule({ storeId, weekStart }));
+    setLoadAttempt((attempt) => attempt + 1);
   };
   const exportExcel = () => {
     const rows = team.map((employee) => ({
@@ -355,6 +371,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
         <div className="flex flex-wrap items-center gap-2">
           <select
             aria-label="Tienda"
+            disabled={saving}
             className={`${fieldClass} min-w-[11rem] flex-1 sm:max-w-xs`}
             value={storeId}
             onChange={(event) => changeStore(event.target.value)}
@@ -368,6 +385,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
           </select>
           <input
             aria-label="Semana"
+            disabled={saving}
             className={`${fieldClass} w-44 shrink-0`}
             type="date"
             value={weekStart}
@@ -430,7 +448,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
             <button
               type="button"
               onClick={exportExcel}
-              disabled={mode === "loading"}
+              disabled={mode === "loading" || mode === "error"}
               className={ghostBtn}
             >
               Exportar Excel
@@ -453,7 +471,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
                 {hasSaved ? (
                   <button
                     type="button"
-                    onClick={cancelEdit}
+                    onClick={reloadSchedule}
                     disabled={saving}
                     className={ghostBtn}
                   >
@@ -487,6 +505,10 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
           <p className="px-5 py-12 text-center text-sm text-slate-400">
             Cargando horario...
           </p>
+        ) : mode === "error" ? (
+          <div className="px-5 py-12 text-center">
+            <button type="button" className={ghostBtn} onClick={reloadSchedule}>Volver a cargar el horario</button>
+          </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[1100px] text-left text-sm [&_td]:border-l [&_td]:border-slate-200 [&_th]:border-l [&_th]:border-slate-200 [&_td:first-child]:border-l-0 [&_th:first-child]:border-l-0">

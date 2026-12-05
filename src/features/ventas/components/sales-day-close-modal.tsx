@@ -1,5 +1,7 @@
 "use client";
 
+import { requestErrorMessage, requestSignal } from "@/lib/request-feedback";
+
 import { useState } from "react";
 import { Modal } from "@/components/ui/modal";
 import {
@@ -76,6 +78,7 @@ export function SalesDayCloseModal({
 
     try {
       const response = await fetch("/api/ventas/jornada/cerrar-reporte", {
+        signal: requestSignal(),
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -139,9 +142,8 @@ export function SalesDayCloseModal({
       });
     } catch (saveError) {
       setError(
-        saveError instanceof Error
-          ? saveError.message
-          : "No se pudo cerrar el día.",
+        requestErrorMessage(saveError, "No se pudo cerrar el día.",
+          "No se recibió confirmación. Recarga la jornada para comprobar si se cerró."),
       );
     } finally {
       setSaving(false);
@@ -153,9 +155,8 @@ export function SalesDayCloseModal({
       open={open}
       title="KIOSKO MALL IQUITOS"
       variant="report"
-      onClose={() => {
-        if (!saving) onClose();
-      }}
+      canClose={!saving}
+      onClose={onClose}
       maxWidthClassName="max-w-5xl"
     >
       <div className="space-y-4">

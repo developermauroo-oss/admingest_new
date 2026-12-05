@@ -1,5 +1,7 @@
 "use client";
 
+import { requestErrorMessage, requestSignal } from "@/lib/request-feedback";
+
 import { faLightbulb } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { useState } from "react";
@@ -35,6 +37,7 @@ const times = Array.from({ length: 21 }, (_, index) => {
 
 async function postJson(path: string, body: unknown) {
   const response = await fetch(path, {
+    signal: requestSignal(),
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
@@ -200,9 +203,8 @@ export function SalesDayOpeningModal({
       onSaved();
     } catch (saveError) {
       setError(
-        saveError instanceof Error
-          ? saveError.message
-          : "No se pudo abrir la jornada.",
+        requestErrorMessage(saveError, "No se pudo abrir la jornada.",
+          "No se recibió confirmación. Recarga la jornada para comprobar si se abrió."),
       );
     } finally {
       setSaving(false);
@@ -215,6 +217,7 @@ export function SalesDayOpeningModal({
       title="Apertura del día"
       description="Define cuotas y personal disponible. Al abrir el día, todo el equipo seleccionado inicia automáticamente su jornada."
       onClose={onClose}
+      canClose={!saving}
       maxWidthClassName={byHours ? "max-w-6xl" : "max-w-5xl"}
     >
       <div className="space-y-5">

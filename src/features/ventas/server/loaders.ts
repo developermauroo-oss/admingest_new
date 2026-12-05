@@ -2,9 +2,9 @@ import "server-only";
 
 import {
   classifySalesProduct,
-  isLaminaProduct,
   isScPlusProduct,
 } from "@/features/ventas/domain/product-classification";
+import { salesAttachRate } from "@/features/ventas/domain/sales-day-metrics";
 import type {
   OpenSalesDayReference,
   PaymentMethodOption,
@@ -128,40 +128,20 @@ function mapJourney(row: JourneyRow): SalesJourney {
   };
 }
 
-async function loadPeople(supabase: SupabaseClient) {
-  const [peopleResult, puestosResult] = await Promise.all([
-    supabase
-      .from("personas")
-      .select(
-        "id, puesto_id, nombres, apellidos, is_active, puede_vender, estado_laboral",
-      )
-      .order("nombres")
-      .order("apellidos"),
-    supabase.from("puestos").select("id, nombre"),
-  ]);
-
-  if (peopleResult.error || puestosResult.error) {
-    return { ok: false as const, people: [] as SalesPersonOption[] };
-  }
-
-  const puestos = new Map(
-    (puestosResult.data ?? []).map((row) => [row.id, row.nombre]),
-  );
-
-  const people: SalesPersonOption[] = (peopleResult.data ?? []).map(
-    (person) => ({
+async function loadJourneyPeople(supabase: SupabaseClient, journeyId: string) {
+  const { data, error } = await supabase.rpc("sales_day_roster", { p_jornada_id: journeyId });
+  const people: SalesPersonOption[] = (data ?? []).map(
+    (person: { id: string; nombre: string; puesto: string }) => ({
       id: person.id,
-      name: (person.nombres + " " + person.apellidos).trim(),
-      initials: initials(person.nombres, person.apellidos),
-      role: puestos.get(person.puesto_id) ?? "Personal",
-      canSell: Boolean(person.puede_vender),
-      active: Boolean(person.is_active),
-      employmentState:
-        person.estado_laboral === "vacaciones" ? "vacaciones" : "activo",
+      name: person.nombre,
+      initials: initials(person.nombre, ""),
+      role: person.puesto,
+      canSell: false,
+      active: true,
+      employmentState: "activo",
     }),
   );
-
-  return { ok: true as const, people };
+  return { people, error };
 }
 
 type TeamSnapshotRow = {
@@ -362,13 +342,13 @@ async function buildDayData({
   journey,
   people,
   catalog,
-  blockingOpenDay = null,
+  previousOpenDay = null,
 }: {
   supabase: SupabaseClient;
   journey: SalesJourney;
   people: SalesPersonOption[];
   catalog: SalesCatalogItem[];
-  blockingOpenDay?: OpenSalesDayReference | null;
+  previousOpenDay?: OpenSalesDayReference | null;
 }): Promise<SalesDayData> {
   const [shiftResult, salesResult, reportResult, breakageResult] =
     await Promise.all([
@@ -407,12 +387,14 @@ async function buildDayData({
         "No se pudo cargar el día de venta. Verifica que SQL 010 esté aplicado.",
       date: journey.date,
       journey,
-      blockingOpenDay,
+      previousOpenDay,
       people,
       staff: [],
       catalog,
       sellerCount: 0,
       teamProgress: emptyProgress(),
+      ar: null,
+      eco: null,
       groupUnits: emptyGroupUnits(),
       closureReport: null,
       totals: emptyTotals(),
@@ -477,9 +459,19 @@ async function buildDayData({
   let scPlus = 0;
   let amt = 0;
   const groupUnits = emptyGroupUnits();
+  let accessoryUnits = 0;
+  let deviceUnits = 0;
   const metricsByPerson = new Map<
     string,
-    { laminas: number; scPlus: number; amt: number; units: number }
+    {
+      laminas: number;
+      scPlus: number;
+      amt: number;
+      units: number;
+      accessories: number;
+      wearables: number;
+      devices: number;
+    }
   >();
 
   for (const detail of details) {
@@ -492,29 +484,44 @@ async function buildDayData({
       scPlus: 0,
       amt: 0,
       units: 0,
+      accessories: 0,
+      wearables: 0,
+      devices: 0,
     };
 
     current.units += detail.cantidad;
 
     if (product) {
       const reportGroup = classifySalesProduct(product);
-      if (["HHP_SERIE_A", "HHP_SERIE_S", "HHP_SERIE_Z", "TABLETS", "ACCESORIOS", "WEA"].includes(reportGroup)) {
+      const isDevice = ["HHP_SERIE_A", "HHP_SERIE_S", "HHP_SERIE_Z", "TABLETS"].includes(reportGroup);
+      const isAccessory = reportGroup === "ACCESORIOS";
+      const isWearable = reportGroup === "WEA";
+
+      if (isScPlusProduct(product)) {
+        scPlus += detail.subtotal;
+        current.scPlus += detail.subtotal;
+      } else if (reportGroup === "LAMINAS") {
+        laminas += detail.subtotal;
+        current.laminas += detail.subtotal;
+      } else if (isDevice || isAccessory || isWearable) {
         amt += detail.subtotal;
         current.amt += detail.subtotal;
       }
+
       if (isClosureGroup(reportGroup)) {
         groupUnits[reportGroup] += detail.cantidad;
       }
-    }
-
-    if (product && isLaminaProduct(product)) {
-      laminas += detail.subtotal;
-      current.laminas += detail.subtotal;
-    }
-
-    if (product && isScPlusProduct(product)) {
-      scPlus += detail.subtotal;
-      current.scPlus += detail.subtotal;
+      if (isDevice) {
+        deviceUnits += detail.cantidad;
+        current.devices += detail.cantidad;
+      }
+      if (isAccessory) {
+        accessoryUnits += detail.cantidad;
+        current.accessories += detail.cantidad;
+      }
+      if (isWearable) {
+        current.wearables += detail.cantidad;
+      }
     }
 
     metricsByPerson.set(sale.promotor_id, current);
@@ -547,6 +554,9 @@ async function buildDayData({
       scPlus: 0,
       amt: 0,
       units: 0,
+      accessories: 0,
+      wearables: 0,
+      devices: 0,
     };
     const total = personSales.reduce(
       (sum, sale) => sum + Number(sale.total),
@@ -565,6 +575,8 @@ async function buildDayData({
       shiftStartedAt: shift.inicio_turno ?? null,
       salesCount: personSales.length,
       units: personMetrics.units,
+      ar: salesAttachRate(personMetrics.accessories, personMetrics.devices),
+      eco: salesAttachRate(personMetrics.wearables, personMetrics.devices),
       total,
       progress: {
         amt: metric(personMetrics.amt, target?.amt ?? 0),
@@ -619,7 +631,7 @@ async function buildDayData({
     schemaReady: true,
     date: journey.date,
     journey,
-    blockingOpenDay,
+    previousOpenDay,
     people,
     staff,
     catalog,
@@ -630,6 +642,8 @@ async function buildDayData({
       scPlus: metric(scPlus, journey.quotas.scPlus),
     },
     groupUnits,
+    ar: salesAttachRate(accessoryUnits, deviceUnits),
+    eco: salesAttachRate(groupUnits.WEA, deviceUnits),
     closureReport,
     totals: {
       sales: confirmedSales.length,
@@ -652,12 +666,14 @@ export async function loadCurrentSalesDay(): Promise<SalesDayData> {
       schemaMessage: peopleResult.message,
       date,
       journey: null,
-      blockingOpenDay: null,
+      previousOpenDay: null,
       people: [],
       staff: [],
       catalog: [],
       sellerCount: 0,
       teamProgress: emptyProgress(),
+      ar: null,
+      eco: null,
       groupUnits: emptyGroupUnits(),
       closureReport: null,
       totals: emptyTotals(),
@@ -676,7 +692,8 @@ export async function loadCurrentSalesDay(): Promise<SalesDayData> {
       .from("jornadas_venta")
       .select("id, fecha, configurada")
       .eq("estado", "abierta")
-      .order("fecha", { ascending: true })
+      .lt("fecha", date)
+      .order("fecha", { ascending: false })
       .limit(1)
       .maybeSingle(),
     loadCatalog(supabase),
@@ -689,19 +706,21 @@ export async function loadCurrentSalesDay(): Promise<SalesDayData> {
         "Ventas requiere ejecutar sql/006 y sql/007 antes de continuar.",
       date,
       journey: null,
-      blockingOpenDay: null,
+      previousOpenDay: null,
       people: peopleResult.people,
       staff: [],
       catalog,
       sellerCount: 0,
       teamProgress: emptyProgress(),
+      ar: null,
+      eco: null,
       groupUnits: emptyGroupUnits(),
       closureReport: null,
       totals: emptyTotals(),
     };
   }
 
-  const blockingOpenDay =
+  const previousOpenDay =
     openResult.data && openResult.data.fecha !== date
       ? {
           id: openResult.data.id,
@@ -715,12 +734,14 @@ export async function loadCurrentSalesDay(): Promise<SalesDayData> {
       schemaReady: true,
       date,
       journey: null,
-      blockingOpenDay,
+      previousOpenDay,
       people: peopleResult.people,
       staff: [],
       catalog,
       sellerCount: 0,
       teamProgress: emptyProgress(),
+      ar: null,
+      eco: null,
       groupUnits: emptyGroupUnits(),
       closureReport: null,
       totals: emptyTotals(),
@@ -732,7 +753,7 @@ export async function loadCurrentSalesDay(): Promise<SalesDayData> {
     journey: mapJourney(todayResult.data as JourneyRow),
     people: peopleResult.people,
     catalog,
-    blockingOpenDay,
+    previousOpenDay,
   });
 }
 
@@ -740,10 +761,6 @@ export async function loadSalesDayById(
   id: string,
 ): Promise<SalesDayData | null> {
   const supabase = await createClient();
-  const peopleResult = await loadPeople(supabase);
-
-  if (!peopleResult.ok) return null;
-
   const { data, error } = await supabase
     .from("jornadas_venta")
     .select(
@@ -753,6 +770,9 @@ export async function loadSalesDayById(
     .maybeSingle();
 
   if (error || !data) return null;
+
+  const peopleResult = await loadJourneyPeople(supabase, id);
+  if (peopleResult.error) throw new Error("No se pudo cargar el equipo de la jornada.");
 
   return buildDayData({
     supabase,
@@ -923,10 +943,10 @@ export async function loadSalesHistory(
 
   const [peopleResult, productResult, paymentMethods] = await Promise.all([
     supabase
-      .from("personas")
-      .select("id, nombres, apellidos")
-      .order("nombres")
-      .order("apellidos"),
+      .from("ventas_historial_promotores")
+      .select("promotor_id, promotor_nombre")
+      .not("promotor_nombre", "is", null)
+      .order("promotor_nombre"),
     supabase
       .from("productos")
       .select("categoria, categoria_principal, categoria_venta"),
@@ -934,8 +954,8 @@ export async function loadSalesHistory(
   ]);
 
   const promoters = (peopleResult.data ?? []).map((person) => ({
-    id: person.id,
-    name: (person.nombres + " " + person.apellidos).trim(),
+    id: person.promotor_id,
+    name: person.promotor_nombre,
   }));
 
   const categories = [
@@ -959,9 +979,17 @@ export async function loadSalesHistory(
     .select(
       "id, jornada_id, fecha, estado, total, observacion, anulada_at, anulada_motivo, promotor_id, promotor_nombre, unidades, lineas, categorias, tipos, metodos_pago",
       { count: "exact" },
-    )
-    .gte("fecha", filters.from + "T00:00:00-05:00")
-    .lte("fecha", filters.to + "T23:59:59.999-05:00");
+    );
+
+  if (filters.from) {
+    query = query.gte("fecha", filters.from + "T00:00:00-05:00");
+  }
+
+  if (filters.to) {
+    const nextDay = new Date(filters.to + "T00:00:00-05:00");
+    nextDay.setUTCDate(nextDay.getUTCDate() + 1);
+    query = query.lt("fecha", nextDay.toISOString());
+  }
 
   if (filters.status !== "todos") {
     query = query.eq("estado", filters.status);
@@ -989,6 +1017,7 @@ export async function loadSalesHistory(
 
   const { data, error, count } = await query
     .order("fecha", { ascending: false })
+    .order("id", { ascending: false })
     .range(offset, offset + pageSize - 1);
 
   if (error) {

@@ -122,7 +122,6 @@ export function MonthlyTrackingView({
       week >= 1 && week <= weekRanges.length && all.indexOf(week) === index,
   );
   const activeRanges = activeWeeks.map((week) => weekRanges[week - 1]);
-  const isCurrentMonth = cycle?.startDate.slice(0, 7) === data.today.slice(0, 7);
 
   function trackingHref(selected: number[]) {
     const query = new URLSearchParams({ ciclo: cycle?.id ?? "" });
@@ -220,7 +219,7 @@ export function MonthlyTrackingView({
           ) : null}
 
           <div className="ml-auto flex shrink-0 flex-wrap items-center gap-2">
-            {cycle && isCurrentMonth ? (
+            {cycle ? (
               <Link
                 href={"/cuotas/mensual?ciclo=" + cycle.id}
                 className={ghostBtn}

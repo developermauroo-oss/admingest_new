@@ -1,5 +1,7 @@
 "use client";
 
+import { requestErrorMessage, requestSignal } from "@/lib/request-feedback";
+
 import {
   faArrowLeft,
   faRotateLeft,
@@ -31,8 +33,10 @@ function dateTime(value: string) {
 
 export function SaleHistoryDetail({
   data,
+  historyHref = "/ventas/historial",
 }: {
   data: SaleHistoryDetailData;
+  historyHref?: string;
 }) {
   const router = useRouter();
   const [reverseOpen, setReverseOpen] = useState(false);
@@ -63,6 +67,7 @@ export function SaleHistoryDetail({
 
     try {
       const response = await fetch("/api/ventas/" + sale.id + "/reversar", {
+        signal: requestSignal(),
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ reason: reason.trim() }),
@@ -79,9 +84,8 @@ export function SaleHistoryDetail({
       router.refresh();
     } catch (reverseError) {
       setError(
-        reverseError instanceof Error
-          ? reverseError.message
-          : "No se pudo anular la venta.",
+        requestErrorMessage(reverseError, "No se pudo anular la venta.",
+          "No se recibió confirmación. Consulta el historial para comprobar si se anuló."),
       );
     } finally {
       setBusy(false);
@@ -120,7 +124,7 @@ export function SaleHistoryDetail({
 
         <div className="flex gap-2">
           <Link
-            href="/ventas/historial"
+            href={historyHref}
             className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-600"
           >
             <FontAwesomeIcon icon={faArrowLeft} className="text-xs" />
@@ -134,7 +138,7 @@ export function SaleHistoryDetail({
               className="inline-flex h-10 items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 text-sm font-semibold text-rose-700"
             >
               <FontAwesomeIcon icon={faRotateLeft} className="text-xs" />
-              Reversar
+              Anular venta
             </button>
           ) : null}
         </div>
@@ -248,7 +252,7 @@ export function SaleHistoryDetail({
 
       <Modal
         open={reverseOpen}
-        title="Reversar venta"
+        title="Anular venta"
         description="La venta se anulará. Solo los productos físicos restituyen stock; SC+ no genera movimientos de Kardex."
         onClose={() => {
           if (!busy) setReverseOpen(false);
@@ -290,7 +294,7 @@ export function SaleHistoryDetail({
               onClick={reverse}
               className="h-10 rounded-lg bg-rose-600 px-4 text-sm font-semibold text-white disabled:opacity-50"
             >
-              {busy ? "Reversando..." : "Confirmar reversa"}
+              {busy ? "Anulando..." : "Confirmar anulación"}
             </button>
           </div>
         </div>

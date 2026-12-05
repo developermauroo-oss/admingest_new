@@ -298,6 +298,7 @@ async function loadCycleDetail(
       .from("cuotas_ciclo_personal")
       .select("persona_id, dias_planificados")
       .eq("ciclo_id", row.id),
+    // Incluye toda venta confirmada del ciclo, aunque se registrara antes de guardar la cuota.
     loadCycleMetrics(supabase, row.fecha_inicio, row.fecha_fin),
     supabase.from("jornadas_venta")
       .select("estado")
@@ -461,11 +462,15 @@ export async function loadMonthlyQuotaPage(
   const selectedCycle = selectedRow
     ? await loadCycleDetail(supabase, selectedRow, people.allPeople, today)
     : null;
+  const eligibleIds = new Set(people.eligible.map((person) => person.id));
+  const previousTeam = (selectedCycle?.sellers ?? [])
+    .filter((person) => !eligibleIds.has(person.id))
+    .map(({ id, name, role }) => ({ id, name, role, employmentState: "activo" as const }));
 
   return {
     schemaReady: true,
     today,
-    eligiblePeople: people.eligible,
+    eligiblePeople: [...people.eligible, ...previousTeam],
     cycles,
     selectedCycle,
   };

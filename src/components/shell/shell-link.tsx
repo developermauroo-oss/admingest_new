@@ -26,21 +26,18 @@ export function ShellNavigationProvider({
   );
 }
 
-type ShellLinkProps = Omit<ComponentProps<typeof Link>, "href"> & {
+type ShellLinkProps = Omit<ComponentProps<typeof Link>, "href" | "onNavigate"> & {
   href: string;
 };
 
-export function ShellLink({ href, onClick, ...props }: ShellLinkProps) {
+export function ShellLink({ href, ...props }: ShellLinkProps) {
   const beginNavigation = useContext(ShellNavigationContext);
 
   return (
     <Link
       {...props}
       href={href}
-      onClick={(event) => {
-        onClick?.(event);
-        if (!event.defaultPrevented) beginNavigation?.(href);
-      }}
+      onNavigate={() => beginNavigation?.(href)}
     />
   );
 }

@@ -3,7 +3,6 @@
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 import { useState } from "react";
-import { LoadingIndicator } from "@/components/ui/loading-indicator";
 import {
   resolveNavigationState,
   navigationForRole,
@@ -36,20 +35,16 @@ export function AppShell({ email, name, role, position, stores, children }: AppS
   const [groupOverride, setGroupOverride] = useState<GroupOverride | null>(
     null,
   );
-  const [pendingHref, setPendingHref] = useState<string | null>(null);
 
   const openGroup =
     groupOverride?.pathname === pathname
       ? groupOverride.group
       : navigation.activeModule;
 
-  const navigating = Boolean(pendingHref && pendingHref !== pathname);
-
   function beginNavigation(href: string) {
     const targetPath = new URL(href, "https://adminges.local").pathname;
     const nextNavigation = resolveNavigationState(targetPath);
 
-    setPendingHref(targetPath);
     setMobileOpen(false);
     setGroupOverride({
       pathname: targetPath,
@@ -77,10 +72,6 @@ export function AppShell({ email, name, role, position, stores, children }: AppS
   return (
     <ShellNavigationProvider onNavigate={beginNavigation}>
       <div className="flex h-dvh overflow-hidden bg-[#f6f7f9] text-slate-900">
-        {navigating ? (
-          <LoadingIndicator overlay message="Cambiando de vista..." />
-        ) : null}
-
         <div className="hidden shrink-0 md:block">
           <ShellSidebar
             activeModule={navigation.activeModule}

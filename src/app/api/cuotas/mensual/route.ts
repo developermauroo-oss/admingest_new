@@ -4,7 +4,7 @@ import { saveMonthlyCommercialCycle } from "@/features/cuotas/server/monthly-mut
 
 const schema = z.object({
   cycleId: z.string().uuid().nullable().optional(),
-  startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  startDate: z.iso.date(),
   weeks: z.union([z.literal(4), z.literal(5)]),
   hhpFp: z.number().min(0),
   hhpMass: z.number().min(0),

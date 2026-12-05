@@ -1,5 +1,7 @@
 "use client";
 
+import { requestErrorMessage, requestSignal } from "@/lib/request-feedback";
+
 import {
   faArrowLeft,
   faLock,
@@ -45,6 +47,7 @@ export function SalesDayHistoryDetail({
 
     try {
       const response = await fetch("/api/ventas/jornada/cerrar", {
+        signal: requestSignal(),
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ journeyId: data.journey.id }),
@@ -58,9 +61,8 @@ export function SalesDayHistoryDetail({
       router.refresh();
     } catch (closeError) {
       setError(
-        closeError instanceof Error
-          ? closeError.message
-          : "No se pudo cerrar el día.",
+        requestErrorMessage(closeError, "No se pudo cerrar el día.",
+          "No se recibió confirmación. Recarga la jornada para comprobar si se cerró."),
       );
     } finally {
       setClosing(false);
@@ -118,6 +120,20 @@ export function SalesDayHistoryDetail({
 
         <div className="flex flex-wrap gap-2">
           <Link
+            href={`/ventas/historial?desde=${data.journey.date}&hasta=${data.journey.date}`}
+            className="inline-flex h-10 items-center rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50"
+          >
+            Ver ventas del día
+          </Link>
+          {data.journey.configured ? (
+            <Link
+              href={`/ventas/monitor/${data.journey.id}`}
+              className="inline-flex h-10 items-center rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Ver avance
+            </Link>
+          ) : null}
+          <Link
             href="/ventas/dias"
             className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-600"
           >
@@ -147,8 +163,9 @@ export function SalesDayHistoryDetail({
 
       {!data.journey.configured ? (
         <section className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-          Esta jornada pertenece a una versión anterior y quedó abierta sin
-          configuración completa de cuotas/equipo. Puedes cerrarla desde aquí.
+          {closed
+            ? "Esta jornada se cerró sin configuración de cuotas y equipo."
+            : "Esta jornada quedó abierta sin configuración de cuotas y equipo. Puedes cerrarla desde aquí."}
         </section>
       ) : null}
 

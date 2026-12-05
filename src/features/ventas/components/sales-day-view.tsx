@@ -1,10 +1,13 @@
 "use client";
 
+import { requestErrorMessage, requestSignal } from "@/lib/request-feedback";
+
 import {
   faCalendarDay,
   faChartPie,
   faClockRotateLeft,
   faCreditCard,
+  faArrowUpRightFromSquare,
   faFilePdf,
   faLock,
   faPowerOff,
@@ -22,6 +25,7 @@ import { SalesDayReportModal } from "@/features/ventas/components/sales-day-repo
 import { SaleModal } from "@/features/ventas/components/sale-modal";
 import { SalesDayOpeningModal } from "@/features/ventas/components/sales-day-opening-modal";
 import { SalesDayOverview } from "@/features/ventas/components/sales-day-overview";
+import { SalesPosAmounts, SalesPosSummary } from "@/features/ventas/components/sales-pos";
 import type {
   PaymentMethodOption,
   SalesClosureReport,
@@ -43,6 +47,7 @@ function formatDate(value: string) {
 
 async function postJson(path: string, body: unknown) {
   const response = await fetch(path, {
+    signal: requestSignal(),
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
@@ -58,11 +63,11 @@ export function SalesDayView({
   data,
   paymentMethods,
   dailyQuota,
+  mode,
 }: {
   data: SalesDayData;
   paymentMethods: PaymentMethodOption[];
-  dailyQuota: DailyQuotaForDate;
-}) {
+} & ({ mode?: "day"; dailyQuota: DailyQuotaForDate } | { mode: "pos"; dailyQuota?: never })) {
   const router = useRouter();
   const [opening, setOpening] = useState(false);
   const [closeOpen, setCloseOpen] = useState(false);
@@ -86,9 +91,8 @@ export function SalesDayView({
       router.refresh();
     } catch (mutationError) {
       setError(
-        mutationError instanceof Error
-          ? mutationError.message
-          : "No se pudo completar la operación.",
+        requestErrorMessage(mutationError, "No se pudo completar la operación.",
+          "No se recibió confirmación. Recarga la jornada para comprobar el resultado."),
       );
     } finally {
       setBusy("");
@@ -113,10 +117,12 @@ export function SalesDayView({
     data.journey?.status === "abierta" && data.journey.configured;
   const journeyClosed = data.journey?.status === "cerrada";
   const canSettle = journeyClosed && data.journey?.configured;
+  const isPos = mode === "pos";
 
   return (
-    // Reserva espacio para la barra flotante, que puede ocupar dos filas en móvil.
-    <div className="flex h-[calc(100dvh-7rem)] flex-col gap-4 pb-32 sm:pb-24">
+    <div className={isPos
+      ? "flex flex-col gap-4 pb-40 sm:pb-32 lg:pb-24"
+      : "flex h-[calc(100dvh-7rem)] flex-col gap-4 pb-32 sm:pb-24"}>
       {error ? (
         <div
           role="alert"
@@ -126,7 +132,7 @@ export function SalesDayView({
         </div>
       ) : null}
 
-      {data.blockingOpenDay ? (
+      {data.previousOpenDay ? (
         <section className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-start gap-3">
             <FontAwesomeIcon
@@ -135,27 +141,26 @@ export function SalesDayView({
             />
             <div>
               <p className="text-sm font-semibold text-amber-900">
-                Hay un día anterior todavía abierto
+                Hay un cierre pendiente
               </p>
               <p className="mt-1 text-xs text-amber-700">
-                {formatDate(data.blockingOpenDay.date)}. Debes cerrarlo antes
-                de abrir una nueva jornada.
+                Jornada del {formatDate(data.previousOpenDay.date)}.
               </p>
             </div>
           </div>
 
           <div className="flex gap-2">
             <Link
-              href={"/ventas/dias/" + data.blockingOpenDay.id}
+              href={"/ventas/dias/" + data.previousOpenDay.id}
               className="inline-flex h-9 items-center rounded-lg border border-amber-200 bg-white px-3 text-xs font-semibold text-amber-800"
             >
-              {data.blockingOpenDay.configured ? "Completar cierre" : "Ver día"}
+              {data.previousOpenDay.configured ? "Completar cierre" : "Ver día"}
             </Link>
-            {!data.blockingOpenDay.configured ? (
+            {!data.previousOpenDay.configured ? (
               <button
                 type="button"
                 disabled={Boolean(busy)}
-                onClick={() => closeJourney(data.blockingOpenDay!.id)}
+                onClick={() => closeJourney(data.previousOpenDay!.id)}
                 className="h-9 rounded-lg bg-amber-700 px-3 text-xs font-semibold text-white disabled:opacity-50"
               >
                 Cerrar día anterior
@@ -165,13 +170,66 @@ export function SalesDayView({
         </section>
       ) : null}
 
-      {data.journey ? (
-        <SalesDayOverview
-          data={data}
-          allowOperations={journeyOpen}
-          busy={Boolean(busy)}
-          onRegisterSale={setSelectedStaff}
-        />
+      {isPos ? (
+        data.journey?.configured ? (
+          <>
+            <SalesPosSummary data={data} />
+            <SalesDayOverview
+              data={data}
+              variant="pos"
+              allowOperations={journeyOpen}
+              busy={Boolean(busy)}
+              onRegisterSale={setSelectedStaff}
+            />
+            <SalesPosAmounts data={data} />
+          </>
+        ) : (
+          <section className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+            Configura la jornada para registrar ventas.
+          </section>
+        )
+      ) : data.journey ? (
+        <>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Link
+              href={`/cuotas/diaria?fecha=${data.date}`}
+              className="inline-flex items-center rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Editar cuota del día
+            </Link>
+            <Link
+              href={`/ventas/historial?desde=${data.date}&hasta=${data.date}&estado=confirmada`}
+              className="inline-flex items-center rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Ver ventas del día
+            </Link>
+            {data.journey.configured ? (
+              <a
+                href={`/ventas/pos?jornada=${data.journey.id}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+              >
+                <FontAwesomeIcon icon={faArrowUpRightFromSquare} aria-hidden="true" />
+                Abrir POS en otra ventana
+              </a>
+            ) : null}
+            {data.journey.configured ? (
+              <Link
+                href={`/ventas/monitor/${data.journey.id}`}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Ver avance
+              </Link>
+            ) : null}
+          </div>
+          <SalesDayOverview
+            data={data}
+            allowOperations={journeyOpen}
+            busy={Boolean(busy)}
+            onRegisterSale={setSelectedStaff}
+          />
+        </>
       ) : (
         <section className="rounded-xl border border-dashed border-slate-200 bg-white px-5 py-14 text-center text-sm text-slate-400">
           Abre el día para definir cuotas, equipo y horario de ingreso.
@@ -242,7 +300,7 @@ export function SalesDayView({
           </div>
 
           {/* Acciones */}
-          <div className="ml-auto flex shrink-0 items-center gap-2">
+          <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
             {data.journey ? (
               <button
                 type="button"
@@ -281,19 +339,19 @@ export function SalesDayView({
             </Link>
 
             <Link
-              href="/ventas/dias"
-              aria-label="Histórico de días"
-              title="Histórico de días"
+              href={isPos ? "/ventas/pos/historial" : "/ventas/dias"}
+              aria-label={isPos ? "Historial de ventas" : "Histórico de días"}
+              title={isPos ? "Historial de ventas" : "Histórico de días"}
               className="inline-flex size-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-500 transition-colors hover:bg-slate-50 hover:text-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 lg:w-auto lg:gap-2 lg:px-3.5 lg:text-sm lg:font-medium"
             >
               <FontAwesomeIcon icon={faClockRotateLeft} className="text-sm" />
               <span className="hidden lg:inline">Histórico</span>
             </Link>
 
-            {!journeyOpen && !journeyClosed && !data.blockingOpenDay ? (
+            {!journeyOpen && !journeyClosed ? (
               <button
                 type="button"
-                onClick={() => setOpening(true)}
+                onClick={() => isPos ? router.push("/ventas/dia") : setOpening(true)}
                 className="h-10 rounded-xl bg-slate-900 px-5 text-sm font-semibold text-white transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
               >
                 {data.journey ? "Configurar día" : "Abrir día"}
@@ -303,7 +361,7 @@ export function SalesDayView({
                 type="button"
                 disabled={Boolean(busy)}
                 onClick={() => setCloseOpen(true)}
-                className="inline-flex h-10 items-center gap-2 rounded-xl bg-slate-900 px-5 text-sm font-semibold text-white transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:opacity-50"
+                className="inline-flex h-10 items-center gap-2 rounded-xl bg-slate-900 px-3 text-sm font-semibold text-white transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:opacity-50 sm:px-5"
               >
                 <FontAwesomeIcon icon={faPowerOff} className="text-xs" />
                 Cerrar día
@@ -321,7 +379,7 @@ export function SalesDayView({
         </section>
       </div>
 
-      <SalesDayOpeningModal
+      {dailyQuota ? <SalesDayOpeningModal
         key={
           data.date +
           ":" +
@@ -337,7 +395,7 @@ export function SalesDayView({
           setOpening(false);
           router.refresh();
         }}
-      />
+      /> : null}
 
       {selectedStaff && data.journey ? (
         <SaleModal

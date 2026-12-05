@@ -1,10 +1,8 @@
 type LoadingIndicatorProps = {
-  overlay?: boolean;
   message?: string;
 };
 
 export function LoadingIndicator({
-  overlay = false,
   message = "Cargando información...",
 }: LoadingIndicatorProps) {
   return (
@@ -12,11 +10,7 @@ export function LoadingIndicator({
       role="status"
       aria-live="polite"
       aria-busy="true"
-      className={
-        overlay
-          ? "fixed inset-0 z-[100] grid place-items-center bg-white/72 px-4 backdrop-blur-[2px]"
-          : "grid min-h-[55vh] place-items-center px-4"
-      }
+      className="grid min-h-[55vh] place-items-center px-4"
     >
       <div className="flex min-w-56 flex-col items-center rounded-xl border border-slate-200 bg-white px-7 py-6 text-center shadow-[0_12px_32px_rgba(15,20,30,0.12)]">
         <div className="relative size-9" aria-hidden="true">

@@ -1,5 +1,7 @@
 "use client";
 
+import { isUnconfirmedResponse, requestErrorMessage, requestSignal } from "@/lib/request-feedback";
+
 import {
   faArrowRight,
   faBoxOpen,
@@ -126,14 +128,17 @@ async function postJson(path: string, body: unknown) {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
+    signal: requestSignal(),
   });
-  const payload = (await response.json()) as { message?: string; warning?: "stock" };
+  const payload = (await response.json()) as { ok?: boolean; message?: string; warning?: "stock" };
 
+  if (response.status >= 500) throw new TypeError("Venta sin confirmar.");
   if (!response.ok) {
     const message = payload.message ?? "No se pudo registrar la venta.";
     if (payload.warning === "stock") return message;
     throw new Error(message);
   }
+  if (payload.ok !== true) throw new SyntaxError("Respuesta de venta incompleta.");
   return null;
 }
 
@@ -180,6 +185,7 @@ export function SaleModal({
   const [error, setError] = useState("");
   const [stockNotice, setStockNotice] = useState("");
   const [saving, setSaving] = useState(false);
+  const [saleUnconfirmed, setSaleUnconfirmed] = useState(false);
 
   function closeStockNotice() {
     setStockNotice("");
@@ -424,6 +430,7 @@ export function SaleModal({
   }
 
   async function saveSale() {
+    if (saving || saleUnconfirmed) return;
     setError("");
 
     if (items.length === 0) {
@@ -478,11 +485,9 @@ export function SaleModal({
 
       onSaved();
     } catch (saveError) {
-      setError(
-        saveError instanceof Error
-          ? saveError.message
-          : "No se pudo registrar la venta.",
-      );
+      setSaleUnconfirmed(isUnconfirmedResponse(saveError));
+      setError(requestErrorMessage(saveError, "No se pudo registrar la venta.",
+        "No se recibió confirmación. Consulta el historial antes de volver a registrar la venta."));
     } finally {
       setSaving(false);
     }
@@ -495,6 +500,7 @@ export function SaleModal({
     <Modal
       open
       title={"Nueva venta: " + staff.name + " - " + formatDate(date)}
+      canClose={!saving}
       onClose={onClose}
       maxWidthClassName="max-w-6xl"
     >
@@ -992,6 +998,7 @@ export function SaleModal({
                 type="button"
                 disabled={
                   saving ||
+                  saleUnconfirmed ||
                   items.length === 0 ||
                   hasInvalidPrices ||
                   (totalCents === 0 && payments.length > 0) ||
@@ -1009,6 +1016,7 @@ export function SaleModal({
               <button
                 type="button"
                 onClick={onClose}
+                disabled={saving}
                 className="h-10 w-full rounded-xl text-sm font-medium text-slate-500 transition hover:bg-slate-100"
               >
                 Cancelar

@@ -11,7 +11,7 @@ import {
   progressTone,
   toneStyles,
 } from "@/features/ventas/components/sales-progress";
-import { personSummaryRow } from "@/features/ventas/domain/sales-day-metrics";
+import { personSummaryRow, totalSalesProgress } from "@/features/ventas/domain/sales-day-metrics";
 import type {
   SalesDayData,
   SalesStaffMember,
@@ -112,11 +112,13 @@ function Cell({ label, value }: { label: string; value: string | number }) {
 
 export function SalesDayOverview({
   data,
+  variant = "day",
   allowOperations = false,
   busy = false,
   onRegisterSale,
 }: {
   data: SalesDayData;
+  variant?: "day" | "pos";
   allowOperations?: boolean;
   busy?: boolean;
   onRegisterSale?: (person: SalesStaffMember) => void;
@@ -135,12 +137,13 @@ export function SalesDayOverview({
     data.teamProgress.scPlus,
   ]);
   const teamStyle = toneStyles[progressTone(team.percent, team.target)];
+  const isPos = variant === "pos";
 
   return (
     // flex-1 + min-h-0: ocupa el alto disponible de la pantalla sin generar scroll de página
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       {/* Avance del equipo */}
-      <section className="shrink-0 rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-sm">
+      {!isPos ? <section className="shrink-0 rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-sm">
         <div className="grid items-center gap-x-8 gap-y-4 lg:grid-cols-[auto_minmax(0,1fr)]">
           <div className="flex items-center gap-4">
             <span
@@ -181,7 +184,7 @@ export function SalesDayOverview({
             <QuotaBar large label="SC+" progress={data.teamProgress.scPlus} />
           </div>
         </div>
-      </section>
+      </section> : null}
 
       {/* Equipo comercial: hasta 4 por fila */}
       <section className="flex min-h-0 flex-1 flex-col">
@@ -195,10 +198,13 @@ export function SalesDayOverview({
           </span>
         </div>
 
-        <div className="grid min-h-0 flex-1 grid-cols-1 content-start gap-3 overflow-y-auto sm:grid-cols-2 lg:grid-cols-4">
+        <div className={isPos
+          ? "flex flex-wrap gap-3"
+          : "grid min-h-0 flex-1 grid-cols-1 content-start gap-3 overflow-y-auto sm:grid-cols-2 lg:grid-cols-4"}>
           {data.staff.map((person) => {
+            const total = totalSalesProgress(person.progress);
             const overall = person.sellsToday
-              ? overallPercent([
+              ? isPos ? total : overallPercent([
                 person.progress.amt,
                 person.progress.laminas,
                 person.progress.scPlus,
@@ -210,7 +216,9 @@ export function SalesDayOverview({
             return (
               <article
                 key={person.id}
-                className="flex min-h-0 min-w-0 flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm"
+                className={`flex min-h-0 min-w-0 flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm ${isPos
+                  ? "grow basis-full sm:basis-[calc((100%_-_0.75rem)/2)] lg:basis-[calc((100%_-_1.5rem)/3)] xl:basis-[calc((100%_-_2.25rem)/4)]"
+                  : ""}`}
               >
                 <div className="flex min-w-0 items-center gap-2.5">
                   <div className="relative shrink-0">
@@ -264,7 +272,7 @@ export function SalesDayOverview({
                   ) : null}
                 </div>
 
-                {person.sellsToday ? (
+                {person.sellsToday || (isPos && person.salesCount > 0) ? (
                   <div className="min-h-0 space-y-2">
                     <QuotaBar label="AMT" progress={person.progress.amt} />
                     <QuotaBar label="Láminas" progress={person.progress.laminas} />
@@ -277,15 +285,18 @@ export function SalesDayOverview({
                 )}
 
                 <div className="grid shrink-0 grid-cols-3 gap-y-2 divide-x divide-slate-100 rounded-xl bg-slate-50 py-2">
-                  <Cell label="Ventas" value={person.salesCount} />
-                  <Cell label="Unidades" value={person.units} />
-                  <Cell label="Venta" value={money(person.total)} />
-                  <Cell label="TK prom." value={money(row.avgTicket)} />
-                  <Cell label="AR" value={row.ar === null ? "—" : row.ar.toFixed(2)} />
-                  <Cell
-                    label="ECO"
-                    value={row.eco === null ? "—" : row.eco.toFixed(2)}
-                  />
+                  {isPos ? (
+                    <Cell label="TX" value={person.salesCount} />
+                  ) : (
+                    <>
+                      <Cell label="Ventas" value={person.salesCount} />
+                      <Cell label="Unidades" value={person.units} />
+                      <Cell label="Venta" value={money(person.total)} />
+                    </>
+                  )}
+                  <Cell label={isPos ? "TK PRO" : "TK prom."} value={money(row.avgTicket)} />
+                  <Cell label="AR" value={row.ar === null ? "—" : row.ar.toFixed(1) + "%"} />
+                  {!isPos ? <Cell label="ECO" value={row.eco === null ? "—" : row.eco.toFixed(1) + "%"} /> : null}
                 </div>
 
                 {allowOperations ? (
@@ -318,7 +329,7 @@ export function SalesDayOverview({
           })}
 
           {data.staff.length === 0 ? (
-            <div className="col-span-full rounded-2xl border border-dashed border-slate-200 bg-white px-5 py-12 text-center text-sm text-slate-400">
+            <div className="col-span-full w-full rounded-2xl border border-dashed border-slate-200 bg-white px-5 py-12 text-center text-sm text-slate-400">
               No se registró equipo para este día.
             </div>
           ) : null}

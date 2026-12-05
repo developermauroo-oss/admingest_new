@@ -19,10 +19,10 @@ function dateTime(value: string) {
   }).format(new Date(value));
 }
 
-function pageHref(data: SalesHistoryData, page: number) {
+function pageHref(basePath: string, data: SalesHistoryData, page: number) {
   const params = new URLSearchParams();
-  params.set("desde", data.filters.from);
-  params.set("hasta", data.filters.to);
+  if (data.filters.from) params.set("desde", data.filters.from);
+  if (data.filters.to) params.set("hasta", data.filters.to);
 
   if (data.filters.status !== "todos") {
     params.set("estado", data.filters.status);
@@ -34,10 +34,10 @@ function pageHref(data: SalesHistoryData, page: number) {
   if (data.filters.search) params.set("q", data.filters.search);
   if (page > 1) params.set("pagina", String(page));
 
-  return "/ventas/historial?" + params.toString();
+  return params.size ? basePath + "?" + params.toString() : basePath;
 }
 
-export function SalesHistoryTable({ data }: { data: SalesHistoryData }) {
+export function SalesHistoryTable({ data, basePath = "/ventas/historial" }: { data: SalesHistoryData; basePath?: string }) {
   if (!data.schemaReady) {
     return (
       <section className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-800">
@@ -55,6 +55,7 @@ export function SalesHistoryTable({ data }: { data: SalesHistoryData }) {
   return (
     <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
       <form
+        action={basePath}
         method="get"
         className="grid gap-2 border-b border-slate-100 p-3 lg:grid-cols-4 xl:grid-cols-8"
       >
@@ -65,7 +66,7 @@ export function SalesHistoryTable({ data }: { data: SalesHistoryData }) {
           <input
             name="q"
             defaultValue={data.filters.search}
-            placeholder="SKU, IMEI o producto"
+            placeholder="Producto, SKU, IMEI o promotor"
             className="control-input h-10 text-sm"
           />
         </label>
@@ -190,7 +191,7 @@ export function SalesHistoryTable({ data }: { data: SalesHistoryData }) {
             Filtrar
           </button>
           <Link
-            href="/ventas/historial"
+            href={basePath}
             className="inline-flex h-10 items-center rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-600"
           >
             Limpiar
@@ -262,7 +263,7 @@ export function SalesHistoryTable({ data }: { data: SalesHistoryData }) {
                 </td>
                 <td className="border-b border-slate-100 px-4 py-3.5 text-right">
                   <Link
-                    href={"/ventas/historial/" + sale.id}
+                    href={basePath + "/" + sale.id}
                     className="inline-flex h-8 items-center rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600 hover:bg-slate-50"
                   >
                     Ver
@@ -292,7 +293,7 @@ export function SalesHistoryTable({ data }: { data: SalesHistoryData }) {
 
         <div className="flex items-center gap-2">
           <Link
-            href={pageHref(data, Math.max(1, currentPage - 1))}
+            href={pageHref(basePath, data, Math.max(1, currentPage - 1))}
             aria-disabled={currentPage <= 1}
             className={
               "inline-flex h-8 items-center rounded-lg border border-slate-200 px-3 text-xs font-medium " +
@@ -307,7 +308,7 @@ export function SalesHistoryTable({ data }: { data: SalesHistoryData }) {
             {currentPage} / {totalPages}
           </span>
           <Link
-            href={pageHref(data, Math.min(totalPages, currentPage + 1))}
+            href={pageHref(basePath, data, Math.min(totalPages, currentPage + 1))}
             aria-disabled={currentPage >= totalPages}
             className={
               "inline-flex h-8 items-center rounded-lg border border-slate-200 px-3 text-xs font-medium " +

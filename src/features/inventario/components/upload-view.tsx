@@ -9,10 +9,11 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { useRouter } from "next/navigation";
-import Swal from "sweetalert2";
 import { type ChangeEvent, type DragEvent, useState } from "react";
-import { LoadingIndicator } from "@/components/ui/loading-indicator";
+import { ActionMessage } from "@/components/ui/action-message";
+import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
+import { isUnconfirmedResponse, requestErrorMessage, requestSignal } from "@/lib/request-feedback";
 import { ManualInventoryDialog } from "@/features/inventario/components/manual-inventory-dialog";
 import type { ManualInventoryLocation } from "@/features/inventario/server/manual-inventory";
 import type {
@@ -89,14 +90,13 @@ export function InventoryUploadView({
     InventoryValidationError[]
   >([]);
   const [prepared, setPrepared] = useState<PreparedSnapshot | null>(null);
-  const [processing, setProcessing] = useState(false);
-  const [processingMessage, setProcessingMessage] = useState(
-    "Validando inventario...",
-  );
+  const [confirmationDate, setConfirmationDate] = useState<string | null>(null);
+  const [processing, setProcessing] = useState<"prepare" | "apply" | null>(null);
+  const [applyUnconfirmed, setApplyUnconfirmed] = useState(false);
   const [successMessage, setSuccessMessage] = useState("");
 
   function selectFile(file: File | null) {
-    if (!file) return;
+    if (!file || processing || confirmationDate || prepared) return;
 
     if (!isAcceptedFile(file)) {
       setSelectedFile(null);
@@ -129,23 +129,9 @@ export function InventoryUploadView({
   }
 
   async function prepareSnapshot() {
-    if (!selectedFile) return;
-
-    const noticeDate = todayInPeru();
-    const confirmation = await Swal.fire({
-      icon: "warning",
-      title: "Fecha del snapshot",
-      text: "El archivo se registrará automáticamente con fecha de hoy en Perú: " +
-        friendlyDate(noticeDate) + ". ¿Deseas continuar?",
-      showCancelButton: true,
-      confirmButtonText: "Sí, validar archivo",
-      cancelButtonText: "Cancelar",
-      reverseButtons: true,
-    });
-    if (!confirmation.isConfirmed) return;
-
-    setProcessing(true);
-    setProcessingMessage("Leyendo, validando y comparando snapshots...");
+    if (!selectedFile || processing) return;
+    setConfirmationDate(null);
+    setProcessing("prepare");
     setValidationErrors([]);
     setFileError("");
     setSuccessMessage("");
@@ -157,6 +143,7 @@ export function InventoryUploadView({
       const response = await fetch("/api/inventario/snapshots/prepare", {
         method: "POST",
         body: formData,
+        signal: requestSignal(90_000),
       });
       const payload = (await response.json()) as {
         message?: string;
@@ -171,32 +158,35 @@ export function InventoryUploadView({
       }
 
       setPrepared(payload.snapshot);
-    } catch {
-      setFileError("No se pudo conectar con el servidor.");
+      setApplyUnconfirmed(false);
+    } catch (error) {
+      setFileError(requestErrorMessage(error, "No se pudo obtener la validación del servidor."));
     } finally {
-      setProcessing(false);
+      setProcessing(null);
     }
   }
 
   async function applySnapshot() {
-    if (!prepared) return;
-
-    setProcessing(true);
-    setProcessingMessage("Actualizando inventario y generando Kardex...");
+    if (!prepared || processing || applyUnconfirmed) return;
+    setProcessing("apply");
+    setFileError("");
 
     try {
       const response = await fetch("/api/inventario/snapshots/apply", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ snapshotId: prepared.id }),
+        signal: requestSignal(90_000),
       });
-      const payload = (await response.json()) as { message?: string };
+      const payload = (await response.json()) as { message?: string; ok?: boolean };
 
+      if (response.status >= 500) throw new TypeError("Actualización sin confirmar.");
       if (!response.ok) {
         setFileError(payload.message ?? "No se pudo actualizar el inventario.");
         return;
       }
 
+      if (payload.ok !== true) throw new SyntaxError("Respuesta de actualización incompleta.");
       setPrepared(null);
       setSelectedFile(null);
       setValidationErrors([]);
@@ -205,10 +195,12 @@ export function InventoryUploadView({
         "Inventario actualizado. El snapshot vigente y el Kardex fueron generados correctamente.",
       );
       router.refresh();
-    } catch {
-      setFileError("No se pudo completar la actualización.");
+    } catch (error) {
+      setApplyUnconfirmed(isUnconfirmedResponse(error));
+      setFileError(requestErrorMessage(error, "No se pudo completar la actualización.",
+        "No se recibió confirmación. Cierra esta ventana y revisa el historial antes de volver a aplicar el archivo."));
     } finally {
-      setProcessing(false);
+      setProcessing(null);
     }
   }
 
@@ -221,10 +213,6 @@ export function InventoryUploadView({
 
   return (
     <div className="space-y-5">
-      {processing ? (
-        <LoadingIndicator overlay message={processingMessage} />
-      ) : null}
-
       {successMessage ? (
         <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
           {successMessage}
@@ -298,6 +286,7 @@ export function InventoryUploadView({
                   </div>
                   <button
                     type="button"
+                    disabled={Boolean(processing)}
                     onClick={() => {
                       setSelectedFile(null);
                       setPrepared(null);
@@ -329,6 +318,7 @@ export function InventoryUploadView({
                 type="file"
                 accept=".xlsx,.xls,.csv"
                 className="sr-only"
+                disabled={Boolean(processing)}
                 onChange={handleInputChange}
               />
             </label>
@@ -337,7 +327,7 @@ export function InventoryUploadView({
               Formatos admitidos: XLSX, XLS y CSV · máximo 10 MB
             </p>
 
-            {fileError ? (
+            {fileError && !prepared ? (
               <p className="mt-3 text-xs font-medium text-rose-600" role="alert">
                 {fileError}
               </p>
@@ -366,18 +356,18 @@ export function InventoryUploadView({
           <button
             type="button"
             onClick={() => setManualOpen(true)}
-            disabled={locations.length === 0}
+            disabled={locations.length === 0 || Boolean(processing)}
             className="inline-flex min-h-11 items-center justify-center rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
           >
             Generar inventario manual · A4
           </button>
           <button
             type="button"
-            disabled={!selectedFile || processing}
-            onClick={prepareSnapshot}
+            disabled={!selectedFile || Boolean(processing)}
+            onClick={() => setConfirmationDate(todayInPeru())}
             className="min-h-11 rounded-xl border border-indigo-600 bg-indigo-600 px-4 text-sm font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400"
           >
-            Validar y subir snapshot
+            {processing === "prepare" ? "Validando archivo…" : "Validar y subir snapshot"}
           </button>
         </div>
         <p className="mt-2 text-xs text-slate-500">
@@ -461,10 +451,27 @@ export function InventoryUploadView({
       />
 
       <Modal
+        open={Boolean(confirmationDate)}
+        title="Fecha del snapshot"
+        description={confirmationDate ? `El archivo se registrará con fecha de hoy en Perú (${friendlyDate(confirmationDate)}).` : undefined}
+        onClose={() => setConfirmationDate(null)}
+        maxWidthClassName="max-w-sm"
+      >
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" onClick={() => setConfirmationDate(null)}>Cancelar</Button>
+          <Button onClick={prepareSnapshot}>Validar archivo</Button>
+        </div>
+      </Modal>
+
+      <Modal
         open={Boolean(prepared)}
         title="Confirmar actualización de inventario"
         description="El archivo ya fue validado. Revisa las diferencias antes de reemplazar el snapshot vigente."
-        onClose={() => setPrepared(null)}
+        canClose={!processing}
+        onClose={() => {
+          setPrepared(null);
+          if (applyUnconfirmed) router.refresh();
+        }}
         maxWidthClassName="max-w-xl"
       >
         {prepared ? (
@@ -549,20 +556,26 @@ export function InventoryUploadView({
               ))}
             </div>
 
+            {fileError ? <ActionMessage state={{ ok: false, message: fileError }} /> : null}
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
               <button
                 type="button"
-                onClick={chooseAnotherFile}
-                className="min-h-10 rounded-xl border border-slate-200 px-4 text-sm font-medium text-slate-600 hover:bg-slate-50"
+                disabled={Boolean(processing)}
+                onClick={() => {
+                  chooseAnotherFile();
+                  if (applyUnconfirmed) router.refresh();
+                }}
+                className="min-h-10 rounded-xl border border-slate-200 px-4 text-sm font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50"
               >
-                Subir otro archivo
+                {applyUnconfirmed ? "Cerrar y ver historial" : "Subir otro archivo"}
               </button>
               <button
                 type="button"
+                disabled={Boolean(processing) || applyUnconfirmed}
                 onClick={applySnapshot}
-                className="min-h-10 rounded-xl bg-indigo-600 px-4 text-sm font-semibold text-white hover:bg-indigo-700"
+                className="min-h-10 rounded-xl bg-indigo-600 px-4 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
               >
-                Subir y actualizar
+                {processing === "apply" ? "Actualizando inventario…" : "Subir y actualizar"}
               </button>
             </div>
           </div>
