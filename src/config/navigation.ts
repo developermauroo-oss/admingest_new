@@ -156,7 +156,7 @@ export const SHELL_NAVIGATION: NavigationSection[] = [
           },
           {
             key: "preciador",
-            label: "Preciador",
+            label: "Marcador de modelo",
             href: "/herramientas/preciador",
           },
         ],
