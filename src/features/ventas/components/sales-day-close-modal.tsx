@@ -159,7 +159,7 @@ export function SalesDayCloseModal({
       onClose={onClose}
       maxWidthClassName="max-w-5xl"
     >
-      <div className="space-y-4">
+      <div className="space-y-2">
         {error ? (
           <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-700">
             {error}
@@ -180,7 +180,7 @@ export function SalesDayCloseModal({
                   <td className={CLOSURE_TABLE_CELL + " text-center tabular-nums"}>
                     {groupUnits[key]}
                   </td>
-                  <td className={CLOSURE_TABLE_CELL + " p-1 text-center"}>
+                  <td className={CLOSURE_TABLE_CELL + " !py-0.5 text-center"}>
                     <select
                       aria-label={"Quiebres " + label}
                       value={breakages[key].breakage ? "si" : "no"}
@@ -194,13 +194,13 @@ export function SalesDayCloseModal({
                           },
                         }))
                       }
-                      className="w-full min-w-0 rounded bg-white px-2 py-1.5 text-center text-[13px] text-[#45546e] outline-offset-2 focus-visible:outline-2 focus-visible:outline-indigo-600"
+                      className="w-full min-w-0 rounded bg-white px-2 py-0.5 text-center text-[13px] text-[#45546e] outline-offset-2 focus-visible:outline-2 focus-visible:outline-indigo-600"
                     >
                       <option value="no">NO</option>
                       <option value="si">SÍ</option>
                     </select>
                   </td>
-                  <td className={CLOSURE_TABLE_CELL + " p-1"}>
+                  <td className={CLOSURE_TABLE_CELL + " !py-0.5"}>
                     <input
                       aria-label={"Detalle *No Color " + label}
                       value={breakages[key].detail}
@@ -216,7 +216,7 @@ export function SalesDayCloseModal({
                         }))
                       }
                       placeholder={breakages[key].breakage ? "Detalle requerido" : ""}
-                      className="w-full min-w-0 rounded border border-transparent bg-transparent px-2 py-1.5 text-[13px] text-[#45546e] outline-none placeholder:text-slate-400 focus:border-indigo-300 focus:bg-white focus:ring-2 focus:ring-indigo-100 disabled:opacity-50"
+                      className="w-full min-w-0 rounded border border-transparent bg-transparent px-2 py-0.5 text-[13px] text-[#45546e] outline-none placeholder:text-slate-400 focus:border-indigo-300 focus:bg-white focus:ring-2 focus:ring-indigo-100 disabled:opacity-50"
                     />
                   </td>
                 </tr>
@@ -245,7 +245,7 @@ export function SalesDayCloseModal({
             maxLength={2000}
             disabled={saving}
             placeholder="Describe el movimiento del día y las sugerencias..."
-            className="block min-h-24 w-full resize-y bg-white px-3.5 py-3 text-[13px] leading-5 text-[#4a5675] outline-offset-[-3px] focus-visible:outline-2 focus-visible:outline-indigo-600 disabled:opacity-50"
+            className="block min-h-16 w-full resize-y bg-white px-3.5 py-2 text-[13px] leading-5 text-[#4a5675] outline-offset-[-3px] focus-visible:outline-2 focus-visible:outline-indigo-600 disabled:opacity-50"
           />
         </SalesDayReportComments>
 
@@ -254,7 +254,7 @@ export function SalesDayCloseModal({
           y guarda los resultados definitivos del día.
         </p>
 
-        <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 pt-4">
+        <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 pt-2">
           <button
             type="button"
             disabled={saving}
