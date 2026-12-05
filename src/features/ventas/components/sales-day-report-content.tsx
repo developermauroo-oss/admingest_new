@@ -20,9 +20,9 @@ export const CLOSURE_REPORT_GROUPS: ReadonlyArray<{
   ];
 
 export const CLOSURE_TABLE_HEAD =
-  "border border-[#bcc9dc] bg-[#e8eef7] px-3 py-3 text-center text-[13px] font-extrabold uppercase tracking-wide text-[#1b2a47]";
+  "border border-[#bcc9dc] bg-[#e8eef7] px-3 py-1.5 text-center text-[13px] font-extrabold uppercase tracking-wide text-[#1b2a47]";
 export const CLOSURE_TABLE_CELL =
-  "border border-[#bcc9dc] px-3 py-2.5 text-sm font-medium leading-5 text-[#1f2d47]";
+  "border border-[#bcc9dc] px-3 py-1 text-sm font-medium leading-5 text-[#1f2d47]";
 
 export function closureMoney(value: number) {
   return new Intl.NumberFormat("es-PE", {
@@ -113,7 +113,7 @@ export function SalesDayReportComments({
 }) {
   return (
     <section className="overflow-hidden border border-[#bcc9dc] bg-white">
-      <h3 className="bg-[#203c87] px-4 py-2.5 text-sm font-extrabold uppercase tracking-wide text-white">
+      <h3 className="bg-[#203c87] px-4 py-1.5 text-sm font-extrabold uppercase tracking-wide text-white">
         COMENTARIOS - SUGERENCIAS
       </h3>
       {children}
@@ -137,7 +137,7 @@ export function SalesDayReportContent({
   });
 
   return (
-    <div className="space-y-4 antialiased">
+    <div className="space-y-2 antialiased">
       <SalesDayReportMetrics quotas={report.quotas} sales={report.sales} />
 
       <div className="overflow-x-auto">
@@ -185,7 +185,7 @@ export function SalesDayReportContent({
       </div>
 
       <SalesDayReportComments>
-        <p className="min-h-20 whitespace-pre-wrap break-words px-4 py-3.5 text-sm leading-6 text-[#1f2d47]">
+        <p className="min-h-14 whitespace-pre-wrap break-words px-4 py-2 text-sm leading-5 text-[#1f2d47]">
           {report.comments || "Sin comentarios registrados."}
         </p>
       </SalesDayReportComments>
