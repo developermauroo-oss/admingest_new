@@ -15,8 +15,10 @@ function formatDate(value: string) {
 
 export function SalesDaysHistory({
   data,
+  canViewSettlement,
 }: {
   data: SalesDaysHistoryData;
+  canViewSettlement: boolean;
 }) {
   return (
     <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
@@ -123,12 +125,23 @@ export function SalesDaysHistory({
                   {money(day.amount)}
                 </td>
                 <td className="border-b border-slate-100 px-4 py-3.5 text-right">
+                  <div className="flex flex-wrap justify-end gap-2">
+                  {canViewSettlement && day.configured && day.status === "cerrada" ? (
+                    <Link
+                      href={"/ventas/dias/" + day.id + "?liquidacion=1"}
+                      aria-label={"Liquidación del " + formatDate(day.date)}
+                      className="inline-flex h-8 items-center rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                    >
+                      Liquidación
+                    </Link>
+                  ) : null}
                   <Link
                     href={"/ventas/dias/" + day.id}
                     className="inline-flex h-8 items-center rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600 hover:bg-slate-50"
                   >
                     Ver día
                   </Link>
+                  </div>
                 </td>
               </tr>
             ))}

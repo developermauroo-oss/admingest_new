@@ -4,6 +4,7 @@ import { requestErrorMessage, requestSignal } from "@/lib/request-feedback";
 
 import {
   faArrowLeft,
+  faFilePdf,
   faLock,
   faLockOpen,
   faPowerOff,
@@ -13,6 +14,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { SalesDayCloseModal } from "@/features/ventas/components/sales-day-close-modal";
+import { SalesDaySettlementModal } from "@/features/ventas/components/sales-day-settlement-modal";
 import { SalesDayOverview } from "@/features/ventas/components/sales-day-overview";
 import { SalesDayReportContent } from "@/features/ventas/components/sales-day-report-content";
 import type { SalesDayData } from "@/features/ventas/domain/types";
@@ -31,12 +33,17 @@ function formatDate(value: string) {
 
 export function SalesDayHistoryDetail({
   data,
+  canViewSettlement,
+  openSettlementInitially = false,
 }: {
   data: SalesDayData;
+  canViewSettlement: boolean;
+  openSettlementInitially?: boolean;
 }) {
   const router = useRouter();
   const [closing, setClosing] = useState(false);
   const [closeOpen, setCloseOpen] = useState(false);
+  const [settlementOpen, setSettlementOpen] = useState(openSettlementInitially);
   const [error, setError] = useState("");
 
   async function closeDay() {
@@ -72,6 +79,7 @@ export function SalesDayHistoryDetail({
   if (!data.journey) return null;
 
   const closed = data.journey.status === "cerrada";
+  const canSettle = canViewSettlement && closed && data.journey.configured;
 
   return (
     <div className="space-y-5">
@@ -133,6 +141,16 @@ export function SalesDayHistoryDetail({
               Ver avance
             </Link>
           ) : null}
+          {canSettle ? (
+            <button
+              type="button"
+              onClick={() => setSettlementOpen(true)}
+              className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <FontAwesomeIcon icon={faFilePdf} className="text-xs" aria-hidden="true" />
+              Liquidación
+            </button>
+          ) : null}
           <Link
             href="/ventas/dias"
             className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-600"
@@ -181,6 +199,15 @@ export function SalesDayHistoryDetail({
       ) : null}
 
       <SalesDayOverview data={data} />
+
+      {canSettle && settlementOpen ? (
+        <SalesDaySettlementModal
+          key={data.journey.id}
+          journeyId={data.journey.id}
+          promoters={data.staff.map((person) => person.name)}
+          onClose={() => setSettlementOpen(false)}
+        />
+      ) : null}
 
       {data.journey?.configured ? (
         <SalesDayCloseModal

@@ -1,3 +1,4 @@
+import { canViewSalesDaySettlement } from "@/features/ventas/server/sales-day-settlement-access";
 import { SalesDaysHistory } from "@/features/ventas/components/sales-days-history";
 import {
   daysAgoDateString,
@@ -25,7 +26,10 @@ export default async function SalesDaysPage({
 
   const from = validDate(rawFrom) ?? daysAgoDateString(30);
   const to = validDate(rawTo) ?? peruDateString();
-  const data = await loadSalesDaysHistory(from, to);
+  const [data, canViewSettlement] = await Promise.all([
+    loadSalesDaysHistory(from, to),
+    canViewSalesDaySettlement(),
+  ]);
 
-  return <SalesDaysHistory data={data} />;
+  return <SalesDaysHistory data={data} canViewSettlement={canViewSettlement} />;
 }
