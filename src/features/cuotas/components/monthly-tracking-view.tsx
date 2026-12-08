@@ -170,9 +170,11 @@ export function MonthlyTrackingView({
           <select
             aria-label="Ciclo comercial"
             name="ciclo"
+            key={cycle?.id ?? "no-cycle"}
             defaultValue={cycle?.id ?? ""}
             className={`${fieldClass} min-w-[14rem] flex-1 sm:max-w-md`}
           >
+            {!cycle && data.cycles.length > 0 ? <option value="">Selecciona un ciclo</option> : null}
             {data.cycles.map((item) => (
               <option key={item.id} value={item.id}>
                 {cycleLabel(item)}
@@ -254,6 +256,7 @@ export function MonthlyTrackingView({
                     .join(" · ")
                   : ""}
               </p>
+              <p className="mt-1 text-xs text-slate-500">Cuota actualizada: {new Intl.DateTimeFormat("es-PE", { dateStyle: "short", timeStyle: "short", timeZone: "America/Lima" }).format(new Date(cycle.updatedAt))}</p>
               {activeRanges.length > 0 ? (
                 <p className="mt-1.5 inline-flex items-center rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-semibold tabular-nums text-indigo-700">
                   {activeRanges.length === 1 ? "Semana" : "Semanas"}{" "}
@@ -313,7 +316,7 @@ export function MonthlyTrackingView({
 
       {!cycle ? (
         <section className="rounded-xl border border-dashed border-slate-200 bg-white px-5 py-14 text-center text-sm text-slate-400">
-          Todavía no hay ciclos comerciales para mostrar.
+          {data.cycles.length ? "El ciclo solicitado ya no existe. Selecciona otro para ver su seguimiento." : "Todavía no hay ciclos comerciales para mostrar."}
         </section>
       ) : (
         <>

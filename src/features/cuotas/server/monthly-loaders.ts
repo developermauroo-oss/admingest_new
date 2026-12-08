@@ -443,6 +443,7 @@ export async function loadMonthlyQuotaPage(
           .in("ciclo_id", cycleIds)
       : { data: [], error: null };
 
+  if (participantResult.error) throw new Error("No se pudo consultar la distribución de cuotas.");
   const daysByCycle = new Map<string, number>();
   for (const participant of participantResult.data ?? []) {
     daysByCycle.set(
@@ -499,12 +500,9 @@ export async function loadMonthlyTracking(
   }
 
   const rows = (cyclesResult.data ?? []) as CycleRow[];
-  const selectedRow =
-    (selectedCycleId
-      ? rows.find((row) => row.id === selectedCycleId)
-      : rows.find(
-          (row) => row.fecha_inicio <= today && row.fecha_fin >= today,
-        )) ?? rows[0];
+  const selectedRow = selectedCycleId
+    ? rows.find((row) => row.id === selectedCycleId)
+    : rows.find((row) => row.fecha_inicio <= today && row.fecha_fin >= today) ?? rows[0];
 
   const cycleIds = rows.map((row) => row.id);
   const participantResult =
@@ -515,6 +513,7 @@ export async function loadMonthlyTracking(
           .in("ciclo_id", cycleIds)
       : { data: [], error: null };
 
+  if (participantResult.error) throw new Error("No se pudo consultar la distribución de cuotas.");
   const daysByCycle = new Map<string, number>();
   for (const participant of participantResult.data ?? []) {
     daysByCycle.set(

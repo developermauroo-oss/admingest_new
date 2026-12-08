@@ -14,7 +14,7 @@ export function MonthlyQuotaView({ data }: { data: MonthlyQuotaPageData }) {
   return (
     <div className="space-y-5">
       <MonthlyCycleForm
-        key={data.selectedCycle?.id ?? "new-cycle"}
+        key={data.selectedCycle ? `${data.selectedCycle.id}:${data.selectedCycle.updatedAt}` : "new-cycle"}
         today={data.today}
         people={data.eligiblePeople}
         selected={data.selectedCycle}

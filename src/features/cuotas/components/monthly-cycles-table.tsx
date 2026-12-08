@@ -1,4 +1,9 @@
+"use client";
+
 import Link from "next/link";
+import { useState } from "react";
+import Swal from "sweetalert2";
+import { requestErrorMessage, requestSignal } from "@/lib/request-feedback";
 import type { MonthlyCycleSummary } from "@/features/cuotas/domain/monthly-types";
 
 function money(value: number) {
@@ -18,6 +23,31 @@ export function MonthlyCyclesTable({
 }: {
   cycles: MonthlyCycleSummary[];
 }) {
+  const [deleting, setDeleting] = useState<string | null>(null);
+  async function remove(cycle: MonthlyCycleSummary) {
+    if (deleting) return;
+    setDeleting(cycle.id);
+    try {
+      const confirmation = await Swal.fire({
+        icon: "warning", title: "¿Eliminar cuota mensual?",
+        text: "Se eliminará el ciclo del " + dateLabel(cycle.startDate) + " al " + dateLabel(cycle.endDate) + " y su distribución individual. Las ventas no se eliminarán.",
+        width: 380, showCancelButton: true, confirmButtonText: "Eliminar", cancelButtonText: "Cancelar", confirmButtonColor: "#dc2626", reverseButtons: true,
+      });
+      if (!confirmation.isConfirmed) return;
+      const response = await fetch("/api/cuotas/mensual", {
+        signal: requestSignal(), method: "DELETE", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ cycleId: cycle.id }),
+      });
+      const payload = (await response.json()) as { id?: string; message?: string };
+      if (!response.ok || payload.id !== cycle.id) throw new Error(payload.message ?? "No se pudo eliminar la cuota mensual.");
+      await Swal.fire({ icon: "success", title: "Cuota eliminada", width: 360, confirmButtonText: "Aceptar" });
+      const current = new URL(window.location.href);
+      if (current.searchParams.get("ciclo") === cycle.id) current.searchParams.delete("ciclo");
+      window.location.assign(current.pathname + current.search);
+    } catch (error) {
+      await Swal.fire({ icon: "error", title: "No se pudo eliminar", text: requestErrorMessage(error, "Intenta nuevamente.", "No se recibió confirmación. Recarga la vista antes de volver a intentar."), width: 360, confirmButtonText: "Aceptar" });
+    } finally { setDeleting(null); }
+  }
   return (
     <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
       <div className="border-b border-slate-100 px-4 py-3">
@@ -85,6 +115,9 @@ export function MonthlyCyclesTable({
                     >
                       Seguimiento
                     </Link>
+                    <button type="button" disabled={deleting !== null} onClick={() => void remove(cycle)} className="inline-flex h-8 items-center rounded-lg border border-rose-200 bg-white px-3 text-xs font-medium text-rose-700 disabled:opacity-50">
+                      {deleting === cycle.id ? "Eliminando..." : "Eliminar"}
+                    </button>
                   </div>
                 </td>
               </tr>

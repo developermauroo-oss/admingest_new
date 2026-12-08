@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { saveMonthlyCommercialCycle } from "@/features/cuotas/server/monthly-mutations";
+import { saveMonthlyCommercialCycle, deleteMonthlyCommercialCycle } from "@/features/cuotas/server/monthly-mutations";
 
 const schema = z.object({
   cycleId: z.string().uuid().nullable().optional(),
@@ -35,10 +36,25 @@ export async function POST(request: Request) {
     );
   }
 
-  const result = await saveMonthlyCommercialCycle(parsed.data);
+  try {
+    const result = await saveMonthlyCommercialCycle(parsed.data);
+    if (result.ok) { revalidatePath("/cuotas/mensual"); revalidatePath("/cuotas/seguimiento-mensual"); }
+    return NextResponse.json(result.ok ? result : { message: result.message }, { status: result.ok ? 200 : 409 });
+  } catch (error) {
+    console.error("monthly quota request", error);
+    return NextResponse.json({ message: "No se pudo confirmar el guardado. Recarga la cuota antes de volver a intentar." }, { status: 500 });
+  }
+}
 
-  return NextResponse.json(
-    result.ok ? result : { message: result.message },
-    { status: result.ok ? 200 : 409 },
-  );
+export async function DELETE(request: Request) {
+  const parsed = z.object({ cycleId: z.string().uuid() }).safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return NextResponse.json({ message: "Selecciona un ciclo válido." }, { status: 400 });
+  try {
+    const result = await deleteMonthlyCommercialCycle(parsed.data.cycleId);
+    if (result.ok) { revalidatePath("/cuotas/mensual"); revalidatePath("/cuotas/seguimiento-mensual"); }
+    return NextResponse.json(result.ok ? result : { message: result.message }, { status: result.ok ? 200 : 409 });
+  } catch (error) {
+    console.error("monthly quota delete request", error);
+    return NextResponse.json({ message: "No se pudo confirmar la eliminación. Recarga la vista." }, { status: 500 });
+  }
 }

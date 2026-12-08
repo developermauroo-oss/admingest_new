@@ -35,7 +35,11 @@ function friendlyError(message: string) {
       "MONTHLY_TEAM_DAYS_REQUIRED",
       "La suma de días planificados debe ser mayor a cero.",
     ],
-    ["COMMERCIAL_CYCLE_NOT_FOUND", "El ciclo comercial ya no existe."],
+    ["COMMERCIAL_CYCLE_NOT_FOUND", "El ciclo comercial ya no existe o no está disponible."],
+    ["AUTH_REQUIRED", "La sesión expiró. Inicia sesión nuevamente."],
+    ["PERSONAL_ACCESS_REQUIRED", "No tienes acceso al equipo seleccionado."],
+    ["INVALID_MONTHLY_TEAM_MEMBER", "Revisa los integrantes del equipo."],
+    ["DUPLICATE_MONTHLY_TEAM_MEMBER", "Hay un integrante repetido en el equipo."],
   ];
 
   return (
@@ -89,8 +93,47 @@ export async function saveMonthlyCommercialCycle(input: {
   );
 
   if (error) {
+    console.error("monthly quota save", error.code, error.message);
     return { ok: false, message: friendlyError(error.message) };
   }
 
-  return { ok: true, id: data as string };
+  if (typeof data !== "string" || !data || (input.cycleId && input.cycleId !== data)) {
+    return { ok: false, message: "No se pudo confirmar el guardado de la cuota." };
+  }
+  const [saved, team] = await Promise.all([
+    supabase.from("cuotas_ciclos_comerciales")
+      .select("id, fecha_inicio, semanas, cuota_hhp_fp, cuota_hhp_mass, cuota_tabs, cuota_acc, cuota_sc_plus, cuota_laminas, cuota_ar_pct, cuota_eco_pct, cuota_trade_in_unds")
+      .eq("id", data).single(),
+    supabase.from("cuotas_ciclo_personal").select("persona_id, dias_planificados").eq("ciclo_id", data),
+  ]);
+  const row = saved.data;
+  const sameAmount = (actual: unknown, expected: number) =>
+    actual !== null && actual !== undefined && Math.abs(Number(actual) - expected) <= 0.00500001;
+  const expectedTeam = new Map(input.people.map((person) => [person.personId, person.days]));
+  if (saved.error || team.error || !row || row.id !== data ||
+      row.fecha_inicio !== input.startDate || Number(row.semanas) !== input.weeks ||
+      !sameAmount(row.cuota_hhp_fp, input.hhpFp) || !sameAmount(row.cuota_hhp_mass, input.hhpMass) ||
+      !sameAmount(row.cuota_tabs, input.tabs) || !sameAmount(row.cuota_acc, input.acc) ||
+      !sameAmount(row.cuota_sc_plus, input.scPlus) || !sameAmount(row.cuota_laminas, input.laminas) ||
+      !sameAmount(row.cuota_ar_pct, input.arPct) || !sameAmount(row.cuota_eco_pct, input.ecoPct) ||
+      Number(row.cuota_trade_in_unds) !== input.tradeInUnits ||
+      team.data?.length !== expectedTeam.size ||
+      (team.data ?? []).some((person) => expectedTeam.get(person.persona_id) !== Number(person.dias_planificados))) {
+    console.error("monthly quota persistence verification failed", data, saved.error?.code, team.error?.code);
+    return { ok: false, message: "No se pudo confirmar que todos los cambios se guardaron. Recarga la cuota antes de volver a intentar." };
+  }
+  return { ok: true, id: data };
+}
+
+export async function deleteMonthlyCommercialCycle(cycleId: string): Promise<MonthlyQuotaMutationResult> {
+  const supabase = await createClient();
+  const { data: claims, error: authError } = await supabase.auth.getClaims();
+  if (authError || !claims?.claims?.sub) return { ok: false, message: "La sesión expiró." };
+  const { data, error } = await supabase.rpc("delete_monthly_commercial_cycle", { p_ciclo_id: cycleId });
+  if (error) {
+    console.error("monthly quota delete", error.code, error.message);
+    return { ok: false, message: friendlyError(error.message).replace("guardar", "eliminar") };
+  }
+  if (data !== cycleId) return { ok: false, message: "No se pudo confirmar la eliminación de la cuota." };
+  return { ok: true, id: cycleId };
 }

@@ -4,6 +4,7 @@ import { requestErrorMessage, requestSignal } from "@/lib/request-feedback";
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import Swal from "sweetalert2";
 import {
   commercialEndDate,
   distributeMonthlyTargets,
@@ -96,7 +97,10 @@ export function MonthlyCycleForm({
     ),
   );
   const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState("");
+  const existingIds = new Set(selected?.sellers.map((seller) => seller.id) ?? []);
+  function showError(message: string) {
+    return Swal.fire({ icon: "error", title: "No se pudo guardar la cuota", text: message, width: 360, confirmButtonText: "Aceptar" });
+  }
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const base = { hhpFp: numeric(hhpFp), hhpMass: numeric(hhpMass), tabs: numeric(tabs), acc: numeric(acc) };
@@ -111,8 +115,8 @@ export function MonthlyCycleForm({
   };
   const weightedPeople = people.map((person) => ({
     id: person.id,
-    days: days[person.id] ?? commercialDays,
-  }));
+    days: days[person.id] ?? (selected ? 0 : commercialDays),
+  })).filter((person) => !selected || existingIds.has(person.id) || person.days > 0);
 
   const totalPersonDays = weightedPeople.reduce(
     (sum, person) => sum + person.days,
@@ -152,7 +156,7 @@ export function MonthlyCycleForm({
     setDays((current) =>
       Object.fromEntries(
         people.map((person) => {
-          const previous = current[person.id] ?? oldCommercialDays;
+          const previous = current[person.id] ?? (selected ? 0 : oldCommercialDays);
           return [
             person.id,
             previous === oldCommercialDays
@@ -167,7 +171,7 @@ export function MonthlyCycleForm({
   async function copySummary(person: MonthlyEligiblePerson) {
     const allocation = allocations[person.id];
     const line = lines(person.id);
-    const personDays = days[person.id] ?? commercialDays;
+    const personDays = days[person.id] ?? (selected ? 0 : commercialDays);
     const text = [
       `${person.name} · Cuota mensual`,
       `Ciclo: ${dateLabel(startDate)}${endDate ? " al " + dateLabel(endDate) : ""} (${personDays} días)`,
@@ -188,28 +192,37 @@ export function MonthlyCycleForm({
       setCopiedId(person.id);
       setTimeout(() => setCopiedId(null), 1800);
     } catch {
-      setMessage("No se pudo copiar el resumen.");
+      await Swal.fire({ icon: "error", title: "No se pudo copiar", text: "No se pudo copiar el resumen.", width: 360, confirmButtonText: "Aceptar" });
     }
   }
 
   async function save() {
+    if (saving) return;
     if (!startDate) {
-      setMessage("Selecciona la fecha de inicio.");
+      await showError("Selecciona la fecha de inicio.");
       return;
     }
 
     if (people.length === 0) {
-      setMessage("No hay personal activo habilitado para vender.");
+      await showError("No hay personal activo habilitado para vender.");
       return;
     }
 
     if (!Number.isInteger(targets.tradeInUnits) || targets.tradeInUnits < 0) {
-      setMessage("Trade-in debe ser una cuota entera de unidades HHP FP.");
+      await showError("Trade-in debe ser una cuota entera de unidades HHP FP.");
       return;
     }
 
+    if ([hhpFp, hhpMass, tabs, acc, scPlus, laminas, arPct, ecoPct, tradeInUnits].some((value) => !Number.isFinite(Number(value)) || Number(value) < 0)) {
+      await showError("Las cuotas deben ser números no negativos.");
+      return;
+    }
+    if (targets.arPct > 100 || targets.ecoPct > 100) {
+      await showError("AR y ECO deben estar entre 0% y 100%.");
+      return;
+    }
     if (totalPersonDays <= 0) {
-      setMessage("La suma de días del equipo debe ser mayor a cero.");
+      await showError("La suma de días del equipo debe ser mayor a cero.");
       return;
     }
 
@@ -221,12 +234,12 @@ export function MonthlyCycleForm({
     );
 
     if (invalid) {
-      setMessage("Revisa los días planificados del equipo.");
+      await showError("Revisa los días planificados del equipo.");
       return;
     }
 
     setSaving(true);
-    setMessage("");
+
 
     try {
       const response = await fetch("/api/cuotas/mensual", {
@@ -258,15 +271,15 @@ export function MonthlyCycleForm({
         message?: string;
       };
 
-      if (!response.ok || !payload.id) {
+      if (!response.ok || !payload.id || (selected && payload.id !== selected.id)) {
         throw new Error(payload.message ?? "No se pudo guardar el ciclo.");
       }
 
-      setMessage("Cuota mensual guardada.");
-      router.push("/cuotas/mensual?ciclo=" + payload.id);
-      router.refresh();
+      const result = await Swal.fire({ icon: "success", title: selected ? "Cuota actualizada" : "Cuota guardada", text: "Los cambios se verificaron en la base de datos.", width: 360, confirmButtonText: "Aceptar", showDenyButton: true, denyButtonText: "Ver seguimiento", denyButtonColor: "#334155" });
+      const destination = result.isDenied ? "/cuotas/seguimiento-mensual" : "/cuotas/mensual";
+      window.location.assign(destination + "?ciclo=" + encodeURIComponent(payload.id));
     } catch (error) {
-      setMessage(
+      await showError(
         requestErrorMessage(error, "No se pudo guardar la cuota mensual.",
           "No se recibió confirmación. Recarga la vista para comprobar si se guardó el cambio."),
       );
@@ -277,15 +290,6 @@ export function MonthlyCycleForm({
 
   return (
     <div className="space-y-4">
-      {message ? (
-        <div
-          role="status"
-          className="rounded-lg bg-indigo-50 px-3 py-2.5 text-sm text-indigo-800"
-        >
-          {message}
-        </div>
-      ) : null}
-
       {/* Fila 1: ciclo (1/3) + cuota de ventas (2/3) */}
       <div className="grid gap-4 lg:grid-cols-3">
         <section className={`${cardClass} flex flex-col`}>
@@ -414,7 +418,7 @@ export function MonthlyCycleForm({
         ) : (
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
             {people.map((person) => {
-              const personDays = days[person.id] ?? commercialDays;
+              const personDays = days[person.id] ?? (selected ? 0 : commercialDays);
               const allocation = allocations[person.id];
               const line = lines(person.id);
               const share =
