@@ -100,27 +100,36 @@ export async function generateSettlementPdf({ snapshot, promoter, amounts, notes
   // Oculta únicamente los dos OTROS impresos y sus líneas vacías.
   page.drawRectangle({ x: 19, y: 589.2, width: 232, height: 26.6, color: white });
 
-  function drawExtra(entry: (typeof extra)[number], side: "left" | "right", top: number, target = page) {
+  function drawExtra(entry: (typeof extra)[number] | null, side: "left" | "right", top: number, target = page) {
     const left = side === "left";
     const labelX = left ? 20.4 : 287.05;
+    const nameX = left ? 65.3 : 332;
+    const nameRight = left ? 146.025 : 385;
     const amountX = left ? 162.1 : 399.65;
     const right = left ? 244.8 : 483.2;
     const lineX = left ? 156.43 : 394.55;
-    field(entry.name.toUpperCase() + ":", labelX, lineX - 3, top, 10.4, "left", black, target);
-    field("S/", amountX, amountX + 13, top, 10.4, "left", blue, target);
-    field(currency.format(entry.amount / 100), amountX + 17, right, top, 10.4, "right", blue, target);
+    field("OTROS:", labelX, nameX - 2, top, 10.4, "left", black, target);
+    field(":", nameRight + 2, lineX - 2, top, 10.4, "center", black, target);
+    if (entry) {
+      field(entry.name.toUpperCase(), nameX + 1, nameRight - 1, top, 10.4, "center", blue, target);
+      field("S/", amountX, amountX + 13, top, 10.4, "left", blue, target);
+      field(currency.format(entry.amount / 100), amountX + 17, right, top, 10.4, "right", blue, target);
+    }
     const y = target.getHeight() - top - 3.55;
+    target.drawLine({ start: { x: nameX, y }, end: { x: nameRight, y }, thickness: 0.9, color: black });
     target.drawLine({ start: { x: lineX, y }, end: { x: lineX + 93.7, y }, thickness: 0.9, color: black });
   }
 
-  extra.slice(0, extraSlots.length).forEach((entry, index) => {
+  // Sin pagos adicionales se conserva una sola casilla OTROS vacía.
+  const visibleExtra = extra.length ? extra : [null];
+  visibleExtra.slice(0, extraSlots.length).forEach((entry, index) => {
     const slot = extraSlots[index];
     drawExtra(entry, slot.side, slot.top);
   });
 
   // La plantilla A4 conserva las áreas de vouchers y los totales.
   // Si el espacio del resumen se agota, se agregan hojas de continuación.
-  const overflow = extra.slice(extraSlots.length);
+  const overflow = visibleExtra.slice(extraSlots.length);
   const rowsPerColumn = 50;
   const pageCapacity = rowsPerColumn * 2;
   if (overflow.length) {
