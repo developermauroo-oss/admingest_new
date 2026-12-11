@@ -2,7 +2,7 @@ import "server-only";
 
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
+import { PDFArray, PDFDocument, PDFRawStream, StandardFonts, decodePDFRawStream, rgb } from "pdf-lib";
 import { settlementTotals, type SettlementSnapshot } from "@/features/ventas/domain/sales-day-settlement";
 
 export type SettlementPdfInput = {
@@ -13,6 +13,61 @@ export type SettlementPdfInput = {
 };
 
 export class SettlementPdfLayoutError extends Error {}
+
+const settlementPdfFormat = "adminges:liquidacion:otros-v2";
+
+/** Lee el total de ventas original del PDF emitido, no de las ventas actuales. */
+function archivedSalesCents(pdf: PDFDocument): number {
+  const page = pdf.getPage(0);
+  const contents = page.node.Contents();
+  const streams = contents instanceof PDFArray
+    ? Array.from({ length: contents.size() }, (_, index) => contents.lookup(index))
+    : [contents];
+  const candidates = new Set<number>();
+  const expectedY = page.getHeight() - 312.63;
+  for (const stream of streams) {
+    if (!(stream instanceof PDFRawStream)) continue;
+    const decoded = Buffer.from(decodePDFRawStream(stream).decode()).toString("latin1");
+    // Los generadores anteriores escriben el total con HelveticaBold en esta posición.
+    const fields = decoded.matchAll(/1\s+0\s+0\s+1\s+([\d.]+)\s+([\d.]+)\s+Tm\s*<([\da-fA-F]+)>\s*Tj/g);
+    for (const [, x, y, hex] of fields) {
+      if (Number(x) < 43.9 || Number(x) > 144.1 || Math.abs(Number(y) - expectedY) > 0.1) continue;
+      const value = Buffer.from(hex, "hex").toString("latin1");
+      const match = /^S\/\s*([\d,]+)\.(\d{2})$/.exec(value);
+      if (!match) continue;
+      const cents = Number(match[1].replaceAll(",", "")) * 100 + Number(match[2]);
+      if (Number.isSafeInteger(cents) && cents >= 0) candidates.add(cents);
+    }
+  }
+  if (candidates.size !== 1) {
+    throw new SettlementPdfLayoutError("No se pudo recuperar el total original de la liquidación histórica. El PDF guardado no se ha modificado.");
+  }
+  return [...candidates][0];
+}
+
+export async function refreshArchivedSettlementPdf({
+  original, date, promoter, amounts, notes, catalog,
+}: {
+  original: Uint8Array;
+  date: string;
+  promoter: string;
+  amounts: Record<string, number>;
+  notes: string;
+  catalog: { codigo: string; nombre: string }[];
+}) {
+  const archived = await PDFDocument.load(original, { updateMetadata: false });
+  if (archived.getSubject() === settlementPdfFormat) return original;
+  const salesCents = archivedSalesCents(archived);
+  const labels = new Map(catalog.map(({ codigo, nombre }) => [codigo, nombre]));
+  const codes = [...new Set([...labels.keys(), ...Object.keys(amounts)])]
+    .filter((code) => Object.prototype.hasOwnProperty.call(amounts, code));
+  const methods = codes.map((code) => ({
+    code,
+    name: labels.get(code) ?? code.replaceAll("_", " ").toUpperCase(),
+    expectedCents: amounts[code],
+  }));
+  return generateSettlementPdf({ snapshot: { date, salesCents, methods }, promoter, amounts, notes });
+}
 
 const blue = rgb(47 / 255, 117 / 255, 181 / 255);
 const black = rgb(0, 0, 0);
@@ -65,6 +120,7 @@ export async function generateSettlementPdf({ snapshot, promoter, amounts, notes
   const template = await readFile(join(process.cwd(), "src/features/ventas/server/liquidacion-plantilla.pdf"));
   const pdf = await PDFDocument.load(template);
   pdf.setTitle("Liquidación de tiendas Samsung");
+  pdf.setSubject(settlementPdfFormat);
   const page = pdf.getPage(0);
   const font = await pdf.embedFont(StandardFonts.HelveticaBold);
   const regular = await pdf.embedFont(StandardFonts.Helvetica);

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { settlementTotals, type SavedSettlement, type SettlementReadResult } from "@/features/ventas/domain/sales-day-settlement";
 import { loadClosedSettlementDay, loadSalesDaySettlement, SettlementDayNotClosedError } from "@/features/ventas/server/sales-day-settlement";
-import { generateSettlementPdf, SettlementPdfLayoutError } from "@/features/ventas/server/sales-day-settlement-pdf";
+import { generateSettlementPdf, refreshArchivedSettlementPdf, SettlementPdfLayoutError } from "@/features/ventas/server/sales-day-settlement-pdf";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 
@@ -58,11 +58,21 @@ export async function GET(request: Request) {
   try {
     const table = createAdminClient().from("jornada_liquidaciones");
     if (params.get("pdf") === "1") {
-      const { data, error } = await table.select("pdf_base64").eq("jornada_id", journeyId).maybeSingle();
+      const { data, error } = await table.select("pdf_base64, promotor, sustento, montos").eq("jornada_id", journeyId).maybeSingle();
       if (error) throw error;
       let pdf: Uint8Array;
       if (data) {
-        pdf = Buffer.from(data.pdf_base64, "base64");
+        const catalog = await supabase.from("metodos_pago").select("codigo, nombre").order("sort_order");
+        if (catalog.error) throw catalog.error;
+        // Regenera solo la presentación: el PDF archivado y su revisión quedan intactos.
+        pdf = await refreshArchivedSettlementPdf({
+          original: Buffer.from(data.pdf_base64, "base64"),
+          date,
+          promoter: data.promotor,
+          amounts: data.montos,
+          notes: data.sustento,
+          catalog: catalog.data ?? [],
+        });
       } else {
         const snapshot = await loadSalesDaySettlement(supabase, journeyId, date);
         pdf = await generateSettlementPdf({
