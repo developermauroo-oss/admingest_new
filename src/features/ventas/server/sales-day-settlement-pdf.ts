@@ -1,7 +1,5 @@
 import "server-only";
 
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { PDFArray, PDFDocument, PDFRawStream, StandardFonts, decodePDFRawStream, rgb } from "pdf-lib";
 import { settlementTotals, type SettlementSnapshot } from "@/features/ventas/domain/sales-day-settlement";
 
@@ -14,10 +12,12 @@ export type SettlementPdfInput = {
 
 export class SettlementPdfLayoutError extends Error {}
 
-const settlementPdfFormat = "adminges:liquidacion:otros-v2";
+const settlementPdfFormat = "adminges:liquidacion:a4-v3";
 
 /** Lee el total de ventas original del PDF emitido, no de las ventas actuales. */
 function archivedSalesCents(pdf: PDFDocument): number {
+  const storedTotal = /(?:^|\s)adminges:salesCents=(\d+)(?:\s|$)/.exec(pdf.getKeywords() ?? "");
+  if (storedTotal && Number.isSafeInteger(Number(storedTotal[1]))) return Number(storedTotal[1]);
   const page = pdf.getPage(0);
   const contents = page.node.Contents();
   const streams = contents instanceof PDFArray
@@ -71,33 +71,35 @@ export async function refreshArchivedSettlementPdf({
 
 const blue = rgb(47 / 255, 117 / 255, 181 / 255);
 const black = rgb(0, 0, 0);
-const white = rgb(1, 1, 1);
+const lightGray = rgb(0.816, 0.808, 0.808);
 const currency = new Intl.NumberFormat("en-US", {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
 });
 
-// Casillas de la hoja Liquidacion, medidas sobre la exportación nativa de Excel.
+// Se conservan las dos columnas y los mismos medios de la plantilla original.
 const rows = {
-  cash: { x: 162.1, right: 244.8, top: 180.22, dash: 231.13 },
-  regular: { x: 162.1, right: 244.8, top: 193.83, dash: 231.13 },
-  izipayEip: { x: 162.1, right: 244.8, top: 207.42, dash: 231.13 },
-  niubizEip: { x: 162.1, right: 244.8, top: 221.02, dash: 231.13 },
-  vida: { x: 399.65, right: 483.2, top: 180.22, dash: 469.27 },
-  benefit: { x: 399.65, right: 483.2, top: 193.83, dash: 469.27 },
-  scotia: { x: 399.65, right: 483.2, top: 207.42, dash: 469.27 },
-  endless: { x: 399.65, right: 483.2, top: 221.02, dash: 469.27 },
-  link: { x: 399.65, right: 483.2, top: 234.63, dash: 469.27 },
+  cash: { side: 0, index: 0, label: "DEPOSITO EFECTIVO:" },
+  regular: { side: 0, index: 1, label: "IZIPAY REGULAR:" },
+  izipayEip: { side: 0, index: 2, label: "IZIPAY EIP:" },
+  niubizEip: { side: 0, index: 3, label: "NIUBIZ EIP:" },
+  vida: { side: 1, index: 0, label: "PUNTOS VIDA:" },
+  benefit: { side: 1, index: 1, label: "MILLAS BENEFIT:" },
+  scotia: { side: 1, index: 2, label: "PUNTOS SCOTIA:" },
+  endless: { side: 1, index: 3, label: "ENDLESS:" },
+  link: { side: 1, index: 4, label: "PAGO LINK:" },
 } as const;
 
-// Los dos rótulos OTROS de la plantilla son espacios dinámicos.
-const extraSlots = [
-  { side: "left", top: 234.63 },
-  { side: "left", top: 248.22 },
-  { side: "right", top: 248.22 },
-  { side: "left", top: 261.82 },
-  { side: "right", top: 261.82 },
-] as const;
+const pageWidth = 595.28;
+const pageHeight = 841.89;
+const margin = 18;
+const gap = 12;
+const usableWidth = pageWidth - 2 * margin;
+const columnWidth = (usableWidth - gap) / 2;
+const rowStart = 124;
+const rowStep = 17;
+const maxSummaryRows = 11;
+const maxNotesLines = 6;
 
 type Row = keyof typeof rows;
 const aliases = new Map<string, Row>([
@@ -117,25 +119,52 @@ function printable(value: string) {
 }
 
 export async function generateSettlementPdf({ snapshot, promoter, amounts, notes }: SettlementPdfInput) {
-  const template = await readFile(join(process.cwd(), "src/features/ventas/server/liquidacion-plantilla.pdf"));
-  const pdf = await PDFDocument.load(template);
+  // A4 nativo: el espacio útil se distribuye entre resumen, totales y vouchers.
+  const pdf = await PDFDocument.create();
   pdf.setTitle("Liquidación de tiendas Samsung");
   pdf.setSubject(settlementPdfFormat);
-  const page = pdf.getPage(0);
+  pdf.setKeywords(["adminges:salesCents=" + snapshot.salesCents]);
+  const page = pdf.addPage([pageWidth, pageHeight]);
   const font = await pdf.embedFont(StandardFonts.HelveticaBold);
   const regular = await pdf.embedFont(StandardFonts.Helvetica);
 
-  function field(value: string, left: number, right: number, top: number, size: number, align: "left" | "right" | "center", color = blue, target = page) {
+  function field(value: string, left: number, right: number, top: number, size: number,
+    align: "left" | "right" | "center", color = blue, target = page, face = font) {
     const text = printable(value).replaceAll("\n", " ");
-    const measured = font.widthOfTextAtSize(text, size);
+    if (!text) return;
+    const measured = face.widthOfTextAtSize(text, size);
     const fitted = measured > right - left ? size * (right - left) / measured : size;
-    const width = font.widthOfTextAtSize(text, fitted);
+    const width = face.widthOfTextAtSize(text, fitted);
     const x = align === "left" ? left : align === "right" ? right - width : left + (right - left - width) / 2;
-    target.drawText(text, { x, y: target.getHeight() - top, size: fitted, font, color });
+    target.drawText(text, { x, y: target.getHeight() - top, size: fitted, font: face, color });
   }
 
-  field(snapshot.date.split("-").reverse().join("/"), 466, 534, 98, 10.4, "center");
-  field(promoter.toUpperCase(), 149, 345, 125.8, 10.4, "center");
+  function rule(left: number, right: number, top: number, target = page, thickness = 0.85) {
+    const y = target.getHeight() - top;
+    target.drawLine({ start: { x: left, y }, end: { x: right, y }, thickness, color: black });
+  }
+
+  function frame(left: number, top: number, width: number, height: number, target = page) {
+    target.drawRectangle({ x: left, y: target.getHeight() - top - height, width, height,
+      borderColor: black, borderWidth: 1.3 });
+  }
+
+  const rightEdge = pageWidth - margin;
+  const date = snapshot.date.split("-").reverse().join("/");
+  field("LIQUIDACION DE TIENDAS SAMSUNG", margin, rightEdge, 34, 16, "center", black);
+  field("Serie:", margin, margin + 34, 57, 10.4, "left", black);
+  for (let i = 0; i < 4; i++) rule(margin + 35 + i * 13, margin + 45 + i * 13, 60);
+  field("Nombre de Tienda:", margin + 92, margin + 188, 57, 10.4, "left", black);
+  field("KIOSKO MALL IQUITOS", margin + 190, rightEdge - 109, 57, 10.4, "center");
+  rule(margin + 190, rightEdge - 109, 60);
+  field("FECHA", rightEdge - 103, rightEdge - 70, 57, 10.4, "left", black);
+  field(date, rightEdge - 66, rightEdge, 57, 10.4, "center");
+  rule(rightEdge - 66, rightEdge, 60);
+  field("NOMBRE DEL PROMOTOR:", margin, margin + 143, 79, 10.4, "left", black);
+  field(promoter.toUpperCase(), margin + 145, rightEdge, 79, 11, "center");
+  rule(margin + 145, rightEdge, 82);
+  field("RESUMEN DE LIQUIDACION", margin, rightEdge, 104, 11.4, "left", black);
+  rule(margin, margin + 160, 108);
 
   const assigned = new Map<Row, number>();
   const extra: { name: string; amount: number }[] = [];
@@ -146,81 +175,90 @@ export async function generateSettlementPdf({ snapshot, promoter, amounts, notes
     else extra.push({ name: method.name, amount });
   }
 
-  for (const [key, { x, right, top, dash }] of Object.entries(rows) as [Row, (typeof rows)[Row]][]) {
-    const amount = assigned.get(key);
-    field("S/", x, x + 13, top, 10.4, "left");
-    if (amount === undefined) field("-", dash, dash + 5, top, 10.4, "left");
-    else field(currency.format(amount / 100), x + 17, right, top, 10.4, "right");
+  function paymentAmount(amount: number | undefined, left: number, right: number, top: number, target = page) {
+    field("S/", left + 3, left + 17, top, 10.4, "left", blue, target);
+    field(amount === undefined ? "-" : currency.format(amount / 100), left + 19, right - 3,
+      top, 10.4, "right", blue, target);
+    rule(left, right, top + 3.6, target);
   }
 
-  // Oculta únicamente los dos OTROS impresos y sus líneas vacías.
-  page.drawRectangle({ x: 19, y: 589.2, width: 232, height: 26.6, color: white });
+  for (const [key, row] of Object.entries(rows) as [Row, (typeof rows)[Row]][]) {
+    const x = margin + row.side * (columnWidth + gap);
+    const top = rowStart + row.index * rowStep;
+    field(row.label, x, x + columnWidth - 108, top, 10.4, "left", black);
+    paymentAmount(assigned.get(key), x + columnWidth - 105, x + columnWidth, top);
+  }
 
-  function drawExtra(entry: (typeof extra)[number] | null, side: "left" | "right", top: number, target = page) {
-    const left = side === "left";
-    const labelX = left ? 20.4 : 287.05;
-    const nameX = left ? 65.3 : 332;
-    const nameRight = left ? 146.025 : 385;
-    const amountX = left ? 162.1 : 399.65;
-    const right = left ? 244.8 : 483.2;
-    const lineX = left ? 156.43 : 394.55;
-    field("OTROS:", labelX, nameX - 2, top, 10.4, "left", black, target);
-    field(":", nameRight + 2, lineX - 2, top, 10.4, "center", black, target);
+  function drawExtra(entry: (typeof extra)[number] | null, side: number, top: number, target = page) {
+    const x = margin + side * (columnWidth + gap);
+    const nameLeft = x + 47;
+    const nameRight = x + columnWidth - 116;
+    const amountLeft = x + columnWidth - 105;
+    const right = x + columnWidth;
+    field("OTROS:", x, nameLeft - 2, top, 10.4, "left", black, target);
+    field(":", nameRight + 2, amountLeft - 2, top, 10.4, "center", black, target);
     if (entry) {
-      field(entry.name.toUpperCase(), nameX + 1, nameRight - 1, top, 10.4, "center", blue, target);
-      field("S/", amountX, amountX + 13, top, 10.4, "left", blue, target);
-      field(currency.format(entry.amount / 100), amountX + 17, right, top, 10.4, "right", blue, target);
+      field(entry.name.toUpperCase(), nameLeft + 1, nameRight - 1, top, 10.4, "center", blue, target);
+      paymentAmount(entry.amount, amountLeft, right, top, target);
+    } else {
+      rule(amountLeft, right, top + 3.6, target);
     }
-    const y = target.getHeight() - top - 3.55;
-    target.drawLine({ start: { x: nameX, y }, end: { x: nameRight, y }, thickness: 0.9, color: black });
-    target.drawLine({ start: { x: lineX, y }, end: { x: lineX + 93.7, y }, thickness: 0.9, color: black });
+    rule(nameLeft, nameRight, top + 3.6, target);
   }
 
-  // Sin pagos adicionales se conserva una sola casilla OTROS vacía.
   const visibleExtra = extra.length ? extra : [null];
-  visibleExtra.slice(0, extraSlots.length).forEach((entry, index) => {
-    const slot = extraSlots[index];
-    drawExtra(entry, slot.side, slot.top);
-  });
-
-  // La plantilla A4 conserva las áreas de vouchers y los totales.
-  // Si el espacio del resumen se agota, se agregan hojas de continuación.
-  const overflow = visibleExtra.slice(extraSlots.length);
-  const rowsPerColumn = 50;
-  const pageCapacity = rowsPerColumn * 2;
-  if (overflow.length) {
-    field("Más medios en hoja(s) siguiente(s)", 287.05, 534, 153, 9, "right", black);
+  // La quinta fila izquierda está libre; a partir de la sexta, ambas columnas.
+  const extraSlots = [{ side: 0, index: 4 }];
+  for (let index = 5; index < maxSummaryRows; index++) {
+    extraSlots.push({ side: 0, index }, { side: 1, index });
   }
-  for (let start = 0; start < overflow.length; start += pageCapacity) {
-    const continuation = pdf.addPage([page.getWidth(), page.getHeight()]);
-    field("LIQUIDACION DE TIENDAS SAMSUNG", 19, 535, 69, 15.1, "center", black, continuation);
-    field("MEDIOS DE PAGO - CONTINUACION", 19, 535, 94, 10.4, "center", black, continuation);
-    field(snapshot.date.split("-").reverse().join("/"), 466, 534, 114, 10.4, "center", blue, continuation);
-    field(promoter.toUpperCase(), 20.4, 395, 114, 10.4, "left", blue, continuation);
-    overflow.slice(start, start + pageCapacity).forEach((entry, index) => {
-      drawExtra(entry, index < rowsPerColumn ? "left" : "right", 142 + (index % rowsPerColumn) * 13.6, continuation);
-    });
+  const placed = visibleExtra.slice(0, extraSlots.length);
+  placed.forEach((entry, index) => {
+    const slot = extraSlots[index];
+    drawExtra(entry, slot.side, rowStart + slot.index * rowStep);
+  });
+  const lastRow = Math.max(4, ...placed.map((_, index) => extraSlots[index].index));
+  const overflow = visibleExtra.slice(extraSlots.length);
+  const lastPaymentTop = rowStart + lastRow * rowStep;
+  if (overflow.length) {
+    field("Más medios en hoja(s) siguiente(s)", margin, rightEdge, lastPaymentTop + 16, 9, "right", black);
   }
 
   const totals = settlementTotals(snapshot, amounts);
-  field("S/ " + currency.format(snapshot.salesCents / 100), 44, 144, 312.63, 15.1, "center");
-  field("S/ " + currency.format(totals.collectedCents / 100), 219, 311, 312.63, 15.1, "center");
-  field("S/", 391, 409, 312.63, 15.1, "left");
-  if (totals.balanceCents === 0) field("-", 472.77, 479, 312.63, 15.1, "left");
-  else field(currency.format(totals.balanceCents / 100), 415, 492, 312.63, 15.1, "right");
+  const totalLabelTop = lastPaymentTop + (overflow.length ? 34 : 24);
+  const totalFrameTop = totalLabelTop + 9;
+  const totalHeight = 29;
+  const totalGap = 15;
+  const totalWidth = (usableWidth - totalGap * 2) / 3;
+  const totalCards = [
+    { label: "VENTAS TOTALES S/", value: "S/ " + currency.format(snapshot.salesCents / 100) },
+    { label: "TOTAL RECAUDADO S/", value: "S/ " + currency.format(totals.collectedCents / 100) },
+    { label: "SALDO S/", value: totals.balanceCents === 0 ? "S/ -" : "S/ " + currency.format(totals.balanceCents / 100) },
+  ];
+  totalCards.forEach((card, index) => {
+    const left = margin + index * (totalWidth + totalGap);
+    field(card.label, left, left + totalWidth, totalLabelTop, 11, "center", black);
+    frame(left, totalFrameTop, totalWidth, totalHeight);
+    field(card.value, left + 5, left + totalWidth - 5, totalFrameTop + 20, 15.1, "center");
+  });
+  field("(saldo debe ser cero)", margin + 2 * (totalWidth + totalGap), rightEdge, totalFrameTop + totalHeight + 11,
+    8.5, "center", black);
 
-  const observations = notes;
-  if (observations) {
-    const content = printable(observations);
-    const size = 9;
-    const lines: string[] = [];
+  const noteSize = 9;
+  const noteStep = 11;
+  const noteWidth = usableWidth - 4;
+  const lines: string[] = [];
+  // Se ajustan las observaciones al ancho disponible, sin truncarlas.
+  const content = printable(notes).replace(/\r/g, "").trim();
+  if (content) {
     for (const paragraph of content.split("\n")) {
+      if (!paragraph.trim()) continue;
       let line = "";
       for (const char of paragraph) {
-        if (regular.widthOfTextAtSize(line + char, size) > 508) {
+        if (regular.widthOfTextAtSize(line + char, noteSize) > noteWidth) {
           const lastSpace = line.lastIndexOf(" ");
           if (lastSpace > 0) {
-            lines.push(line.slice(0, lastSpace));
+            lines.push(line.slice(0, lastSpace).trim());
             line = line.slice(lastSpace + 1);
           } else {
             lines.push(line);
@@ -229,13 +267,67 @@ export async function generateSettlementPdf({ snapshot, promoter, amounts, notes
         }
         line += char;
       }
-      lines.push(line.trim());
+      if (line.trim()) lines.push(line.trim());
     }
-    if (lines.length > 8) throw new SettlementPdfLayoutError("Reduce las observaciones para que quepan en la plantilla de una página.");
-    lines.forEach((line, index) => page.drawText(line, {
-      x: 21, y: page.getHeight() - (713 + index * 9.5), font: regular, size, color: black,
-    }));
   }
+  const firstNotes = lines.slice(0, maxNotesLines);
+  const remainingNotes = lines.slice(maxNotesLines);
+  // Una línea si no hay sustento; el espacio sobrante pasa a los cuatro vouchers.
+  const notesHeight = 18 + Math.max(1, firstNotes.length) * noteStep + (remainingNotes.length ? 11 : 0);
+  const notesTop = pageHeight - margin - notesHeight;
+  const vouchersTop = totalFrameTop + totalHeight + 19;
+  const vouchersBottom = notesTop - 9;
+  const voucherHeight = (vouchersBottom - vouchersTop - gap) / 2;
+  if (voucherHeight < 100) throw new SettlementPdfLayoutError("No hay espacio suficiente para los vouchers.");
 
+  const voucherLabels = [
+    ["DEPOSITO EFECTIVO"],
+    ["VOUCHER IZIPAY EIP", "/", "CIERRE IZIPAY EIP"],
+    ["VOUCHER IZIPAY REGULAR", "/", "CIERRE IZIPAY REGULAR"],
+    ["VOUCHER NIUBIZ EIP", "/", "CIERRE NIUBIZ EIP"],
+  ];
+  voucherLabels.forEach((labels, index) => {
+    const x = margin + (index % 2) * (columnWidth + gap);
+    const top = vouchersTop + Math.floor(index / 2) * (voucherHeight + gap);
+    frame(x, top, columnWidth, voucherHeight);
+    const center = top + voucherHeight / 2;
+    const labelHeight = labels.length === 1 ? 35 : 46;
+    const labelWidth = Math.min(columnWidth - 24, labels.length === 1 ? 155 : 178);
+    const labelLeft = x + (columnWidth - labelWidth) / 2;
+    if (labels.length > 1) frame(labelLeft, center - labelHeight / 2, labelWidth, labelHeight);
+    labels.forEach((label, i) => field(label, labelLeft + 3, labelLeft + labelWidth - 3,
+      center + 3 + (i - (labels.length - 1) / 2) * 13, labels.length === 1 ? 13.2 : 10.4,
+      "center", labels.length === 1 ? lightGray : black, page, regular));
+  });
+
+  field("Observaciones:", margin, rightEdge, notesTop + 10, 10.4, "left", black);
+  firstNotes.forEach((line, index) => field(line, margin, rightEdge, notesTop + 23 + index * noteStep,
+    noteSize, "left", black, page, regular));
+  if (!firstNotes.length) rule(margin, rightEdge, notesTop + 25, page, 0.55);
+  if (remainingNotes.length) field("Observaciones continúan en hoja(s) siguiente(s)", margin, rightEdge,
+    notesTop + 23 + firstNotes.length * noteStep, 8.5, "left", black, page, regular);
+
+  function continuationPage(label: string) {
+    const next = pdf.addPage([pageWidth, pageHeight]);
+    field("LIQUIDACION DE TIENDAS SAMSUNG", margin, rightEdge, 34, 16, "center", black, next);
+    field(label, margin, rightEdge, 56, 11, "center", black, next);
+    field(promoter.toUpperCase(), margin, rightEdge - 85, 77, 10.4, "left", blue, next);
+    field(date, rightEdge - 80, rightEdge, 77, 10.4, "right", blue, next);
+    return next;
+  }
+  const continuationRows = Math.floor((pageHeight - margin - 104) / rowStep) + 1;
+  const capacity = continuationRows * 2;
+  for (let start = 0; start < overflow.length; start += capacity) {
+    const next = continuationPage("MEDIOS DE PAGO - CONTINUACION");
+    overflow.slice(start, start + capacity).forEach((entry, index) => {
+      drawExtra(entry, index % 2, 100 + Math.floor(index / 2) * rowStep, next);
+    });
+  }
+  const notesCapacity = Math.floor((pageHeight - margin - 100) / noteStep);
+  for (let start = 0; start < remainingNotes.length; start += notesCapacity) {
+    const next = continuationPage("OBSERVACIONES - CONTINUACION");
+    remainingNotes.slice(start, start + notesCapacity).forEach((line, index) =>
+      field(line, margin, rightEdge, 100 + index * noteStep, noteSize, "left", black, next, regular));
+  }
   return pdf.save();
 }
