@@ -214,6 +214,7 @@ export function SalesDayOpeningModal({
   return (
     <Modal
       open={open}
+      confirmOnClose
       title="Apertura del día"
       description="Define cuotas y personal disponible. Al abrir el día, todo el equipo seleccionado inicia automáticamente su jornada."
       onClose={onClose}

@@ -153,6 +153,7 @@ export function SalesDayCloseModal({
   return (
     <Modal
       open={open}
+      confirmOnClose
       title="KIOSKO MALL IQUITOS"
       variant="report"
       canClose={!saving}

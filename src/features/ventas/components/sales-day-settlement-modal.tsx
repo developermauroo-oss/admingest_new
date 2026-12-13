@@ -158,7 +158,7 @@ export function SalesDaySettlementModal({
   }
 
   return (
-    <Modal key="form" open title={editing ? "Editar liquidación" : "Liquidación de tiendas Samsung"} onClose={closeForm}
+    <Modal key="form" open confirmOnClose={Boolean(snapshot)} title={editing ? "Editar liquidación" : "Liquidación de tiendas Samsung"} onClose={closeForm}
       canClose={!saving} maxWidthClassName="max-w-3xl">
       {error ? <ActionMessage className="mb-3" state={{ ok: false, message: error }} /> : null}
       {!snapshot && !error ? <p role="status" className="text-sm text-slate-500">Cargando la liquidación…</p> : null}

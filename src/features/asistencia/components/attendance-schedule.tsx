@@ -797,6 +797,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
 
       <Modal
         open={Boolean(calendarTarget)}
+        confirmOnClose={canEdit && calendarEditing}
         title={canEdit && calendarEditing ? "Editar turno" : "Detalle del turno"}
         description={calendarTarget ? calendarTarget.day.toLocaleDateString("es-PE", { weekday: "long", day: "2-digit", month: "long", year: "numeric" }) : undefined}
         onClose={() => setCalendarTarget(null)}
@@ -860,6 +861,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
 
       <Modal
         open={Boolean(target) && canEdit}
+        confirmOnClose
         title="Horario personalizado"
         description="Define ingreso, salida y duración del descanso."
         onClose={() => setTarget(null)}

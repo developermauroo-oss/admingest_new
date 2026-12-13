@@ -10,20 +10,26 @@ type ModalProps = {
   description?: string;
   onClose: () => void;
   canClose?: boolean;
+  /** Confirm accidental dismissal only for forms that can change data. */
+  confirmOnClose?: boolean;
   children: ReactNode;
   maxWidthClassName?: string;
   variant?: "default" | "report";
   role?: "dialog" | "alertdialog";
 };
 
-export function useModalDismiss(open: boolean, onClose: () => void, canClose = true) {
+export function useModalDismiss(open: boolean, onClose: () => void, canClose = true, confirmOnClose = false) {
   const [confirming, setConfirming] = useState(false);
   const previousFocus = useRef<HTMLElement | null>(null);
 
-  if (!open && confirming) setConfirming(false);
+  if ((!open || !confirmOnClose) && confirming) setConfirming(false);
 
   function requestClose() {
     if (!canClose || confirming) return;
+    if (!confirmOnClose) {
+      onClose();
+      return;
+    }
     previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setConfirming(true);
   }
@@ -43,7 +49,7 @@ export function useModalDismiss(open: boolean, onClose: () => void, canClose = t
   return {
     layerRef,
     requestClose,
-    confirmation: { open: open && confirming, onCancel: cancelClose, onConfirm: confirmClose },
+    confirmation: { open: open && confirmOnClose && confirming, onCancel: cancelClose, onConfirm: confirmClose },
   };
 }
 
@@ -77,8 +83,8 @@ export function ModalCloseConfirmation({
   );
 }
 
-export function Modal({ open, onClose, canClose = true, ...props }: ModalProps) {
-  const { layerRef, requestClose, confirmation } = useModalDismiss(open, onClose, canClose);
+export function Modal({ open, onClose, canClose = true, confirmOnClose = false, ...props }: ModalProps) {
+  const { layerRef, requestClose, confirmation } = useModalDismiss(open, onClose, canClose, confirmOnClose);
   if (!open) return null;
 
   return (
@@ -87,7 +93,7 @@ export function Modal({ open, onClose, canClose = true, ...props }: ModalProps) 
         {...props}
         layerRef={layerRef}
         inactive={confirmation.open}
-        onClose={() => { if (canClose) onClose(); }}
+        onClose={requestClose}
         onDismiss={requestClose}
       />
       <ModalCloseConfirmation {...confirmation} />

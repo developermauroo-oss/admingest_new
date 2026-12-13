@@ -391,6 +391,8 @@ export function ZonesManagement({ data }: { data: ZonesManagementData }) {
       {/* Modal crear / editar */}
       <Modal
         open={formOpen}
+        confirmOnClose
+        canClose={!pending}
         title={form.id ? "Editar zona" : "Nueva zona"}
         onClose={closeForm}
       >

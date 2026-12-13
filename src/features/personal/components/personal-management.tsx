@@ -363,6 +363,7 @@ export function PersonalManagement({
       {/* Modal */}
       <Modal
         open={open}
+        confirmOnClose
         title={editing ? "Editar persona" : "Nueva persona"}
         onClose={() => setOpen(false)}
       >

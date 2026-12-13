@@ -252,6 +252,8 @@ export function SaleHistoryDetail({
 
       <Modal
         open={reverseOpen}
+        confirmOnClose
+        canClose={!busy}
         title="Anular venta"
         description="La venta se anulará. Solo los productos físicos restituyen stock; SC+ no genera movimientos de Kardex."
         onClose={() => {

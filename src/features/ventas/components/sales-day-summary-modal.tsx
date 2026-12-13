@@ -124,7 +124,7 @@ export function SalesDaySummaryModal({
     setCopyResult("");
     onClose();
   }
-  const { layerRef, requestClose, confirmation } = useModalDismiss(open, closeSummary);
+  const { layerRef, requestClose, confirmation } = useModalDismiss(open, closeSummary, true, false);
 
   if (!open) return null;
 

@@ -530,6 +530,8 @@ export function RegistrationRequests({
       {/* Modal de confirmación (aprobar / rechazar) */}
       <Modal
         open={action !== null}
+        confirmOnClose={action?.type === "approve"}
+        canClose={!pending}
         title={
           action?.type === "approve" ? "Aprobar solicitud" : "Rechazar solicitud"
         }

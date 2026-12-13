@@ -402,7 +402,7 @@ export function StoreManagement({ data }: { data: Data }) {
     layerRef: editLayerRef,
     requestClose: requestEditClose,
     confirmation: editConfirmation,
-  } = useModalDismiss(open, closeModal, !pending);
+  } = useModalDismiss(open, closeModal, !pending, true);
   const togglePromoter = (personId: string) =>
     setPromoterIds((current) =>
       current.includes(personId)

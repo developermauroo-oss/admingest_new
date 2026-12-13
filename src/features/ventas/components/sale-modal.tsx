@@ -499,6 +499,7 @@ export function SaleModal({
     <>
     <Modal
       open
+      confirmOnClose
       title={"Nueva venta: " + staff.name + " - " + formatDate(date)}
       canClose={!saving}
       onClose={onClose}
@@ -1028,6 +1029,7 @@ export function SaleModal({
     </Modal>
     <Modal
       open={scPlusOpen}
+      confirmOnClose
       title="Agregar Samsung Care+"
       description="Elige cobertura, vigencia y escala. SC+ se añadirá como un producto intangible a la venta."
       onClose={() => setScPlusOpen(false)}

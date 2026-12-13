@@ -94,6 +94,7 @@ export function ManualInventoryDialog({
     <>
       <Modal
         open={open && !pdfUrl}
+        confirmOnClose
         title="Conteo manual"
         onClose={closeAll}
         maxWidthClassName="max-w-md"
