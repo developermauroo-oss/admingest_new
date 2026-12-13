@@ -122,7 +122,7 @@ export function SalesDayView({
   return (
     <div className={isPos
       ? "flex flex-col gap-4 pb-40 sm:pb-32 lg:pb-24"
-      : "flex h-[calc(100dvh-7rem)] flex-col gap-4 pb-32 sm:pb-24"}>
+      : "flex w-full min-w-0 flex-col gap-4 pb-[calc(10rem+env(safe-area-inset-bottom))] sm:pb-32 lg:pb-24"}>
       {error ? (
         <div
           role="alert"
@@ -225,6 +225,7 @@ export function SalesDayView({
           </div>
           <SalesDayOverview
             data={data}
+            carousel
             allowOperations={journeyOpen}
             busy={Boolean(busy)}
             onRegisterSale={setSelectedStaff}

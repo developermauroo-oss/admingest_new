@@ -1,6 +1,10 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
+
 import {
+  faChevronLeft,
+  faChevronRight,
   faSquarePlus,
   faTrophy,
   faUsers,
@@ -113,16 +117,53 @@ function Cell({ label, value }: { label: string; value: string | number }) {
 export function SalesDayOverview({
   data,
   variant = "day",
+  carousel = false,
   allowOperations = false,
   busy = false,
   onRegisterSale,
 }: {
   data: SalesDayData;
   variant?: "day" | "pos";
+  carousel?: boolean;
   allowOperations?: boolean;
   busy?: boolean;
   onRegisterSale?: (person: SalesStaffMember) => void;
 }) {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const [navigation, setNavigation] = useState({ previous: false, next: false });
+  const useCarousel = carousel && variant !== "pos";
+  const configured = Boolean(data.journey?.configured);
+
+  useEffect(() => {
+    const track = trackRef.current;
+    if (!track || !useCarousel || !configured) return;
+    const sync = () => {
+      const max = Math.max(0, track.scrollWidth - track.clientWidth);
+      const previous = track.scrollLeft > 2;
+      const next = track.scrollLeft < max - 2;
+      setNavigation((current) => current.previous === previous && current.next === next ? current : { previous, next });
+    };
+    const observer = new ResizeObserver(sync);
+    observer.observe(track);
+    for (const card of Array.from(track.children)) observer.observe(card);
+    track.addEventListener("scroll", sync, { passive: true });
+    sync();
+    return () => {
+      observer.disconnect();
+      track.removeEventListener("scroll", sync);
+    };
+  }, [useCarousel, configured, data.staff.length]);
+
+  function moveCarousel(direction: number) {
+    const track = trackRef.current;
+    if (!track) return;
+    const cards = track.querySelectorAll<HTMLElement>("article");
+    if (!cards.length) return;
+    const step = cards.length > 1 ? cards[1].offsetLeft - cards[0].offsetLeft : cards[0].offsetWidth;
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    track.scrollBy({ left: direction * step, behavior: reducedMotion ? "auto" : "smooth" });
+  }
+
   if (!data.journey?.configured) {
     return (
       <section className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-500">
@@ -140,8 +181,7 @@ export function SalesDayOverview({
   const isPos = variant === "pos";
 
   return (
-    // flex-1 + min-h-0: ocupa el alto disponible de la pantalla sin generar scroll de página
-    <div className="flex min-h-0 flex-1 flex-col gap-3">
+    <div className={useCarousel ? "flex w-full min-w-0 flex-col gap-3" : "flex min-h-0 min-w-0 flex-1 flex-col gap-3"}>
       {/* Avance del equipo */}
       {!isPos ? <section className="shrink-0 rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-sm">
         <div className="grid items-center gap-x-8 gap-y-4 lg:grid-cols-[auto_minmax(0,1fr)]">
@@ -186,21 +226,42 @@ export function SalesDayOverview({
         </div>
       </section> : null}
 
-      {/* Equipo comercial: hasta 4 por fila */}
-      <section className="flex min-h-0 flex-1 flex-col">
-        <div className="mb-2 flex shrink-0 items-center justify-between gap-3">
+      {/* El carrusel conserva la altura natural de las tarjetas. */}
+      <section className={useCarousel ? "flex w-full min-w-0 flex-col" : "flex min-h-0 min-w-0 flex-1 flex-col"}>
+        <div className="mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-sm font-semibold text-slate-800">
             <FontAwesomeIcon icon={faUsers} className="text-slate-400" />
             Equipo comercial
           </div>
-          <span className="text-xs text-slate-400">
-            {data.sellerCount} vendedores con cuota
-          </span>
+          <div className="ml-auto flex min-w-0 items-center gap-2">
+            <span className="text-xs text-slate-400">
+              {data.sellerCount} vendedores con cuota
+            </span>
+            {useCarousel && data.staff.length > 1 ? (
+              <div className="flex shrink-0 gap-1" role="group" aria-label="Navegación de colaboradores">
+                <button type="button" aria-label="Colaborador anterior" disabled={!navigation.previous} onClick={() => moveCarousel(-1)} className="grid size-8 place-items-center rounded-lg border border-slate-200 bg-white text-slate-600 enabled:hover:bg-slate-50 disabled:opacity-40">
+                  <FontAwesomeIcon icon={faChevronLeft} className="text-[10px]" />
+                </button>
+                <button type="button" aria-label="Siguiente colaborador" disabled={!navigation.next} onClick={() => moveCarousel(1)} className="grid size-8 place-items-center rounded-lg border border-slate-200 bg-white text-slate-600 enabled:hover:bg-slate-50 disabled:opacity-40">
+                  <FontAwesomeIcon icon={faChevronRight} className="text-[10px]" />
+                </button>
+              </div>
+            ) : null}
+          </div>
         </div>
 
-        <div className={isPos
-          ? "flex flex-wrap gap-3"
-          : "grid min-h-0 flex-1 grid-cols-1 content-start gap-3 overflow-y-auto sm:grid-cols-2 lg:grid-cols-4"}>
+        {useCarousel && (navigation.previous || navigation.next) ? <p className="mb-1 text-[11px] text-slate-400">Desliza para ver más colaboradores</p> : null}
+        <div
+          ref={useCarousel ? trackRef : undefined}
+          role={useCarousel ? "region" : undefined}
+          aria-label={useCarousel ? "Carrusel de colaboradores" : undefined}
+          tabIndex={useCarousel ? 0 : undefined}
+          className={useCarousel
+            ? "relative flex w-full min-w-0 max-w-full snap-x snap-mandatory items-stretch gap-3 overflow-x-auto overscroll-x-contain px-0.5 pb-2"
+            : isPos
+              ? "flex flex-wrap gap-3"
+              : "grid min-h-0 flex-1 grid-cols-1 auto-rows-max content-start gap-3 overflow-y-auto sm:grid-cols-2 lg:grid-cols-4"}
+        >
           {data.staff.map((person) => {
             const total = totalSalesProgress(person.progress);
             const overall = person.sellsToday
@@ -216,11 +277,13 @@ export function SalesDayOverview({
             return (
               <article
                 key={person.id}
-                className={`flex min-h-0 min-w-0 flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm ${isPos
-                  ? "grow basis-full sm:basis-[calc((100%_-_0.75rem)/2)] lg:basis-[calc((100%_-_1.5rem)/3)] xl:basis-[calc((100%_-_2.25rem)/4)]"
-                  : ""}`}
+                className={`flex min-w-0 flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm ${useCarousel
+                  ? "shrink-0 snap-start basis-full sm:basis-[calc((100%_-_0.75rem)/2)] xl:basis-[calc((100%_-_1.5rem)/3)] 2xl:basis-[calc((100%_-_2.25rem)/4)]"
+                  : isPos
+                    ? "grow basis-full sm:basis-[calc((100%_-_0.75rem)/2)] lg:basis-[calc((100%_-_1.5rem)/3)] xl:basis-[calc((100%_-_2.25rem)/4)]"
+                    : ""}`}
               >
-                <div className="flex min-w-0 items-center gap-2.5">
+                <div className="flex min-w-0 shrink-0 items-center gap-2.5">
                   <div className="relative shrink-0">
                     <div
                       className={
@@ -244,7 +307,7 @@ export function SalesDayOverview({
                   </div>
 
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-semibold text-slate-900">
+                    <p className={`${useCarousel ? "break-words" : "truncate"} text-sm font-semibold text-slate-900`}>
                       {person.name}
                     </p>
                     <p className="truncate text-[11px] text-slate-400">
@@ -273,13 +336,13 @@ export function SalesDayOverview({
                 </div>
 
                 {person.sellsToday || (isPos && person.salesCount > 0) ? (
-                  <div className="min-h-0 space-y-2">
+                  <div className="shrink-0 space-y-2">
                     <QuotaBar label="AMT" progress={person.progress.amt} />
                     <QuotaBar label="Láminas" progress={person.progress.laminas} />
                     <QuotaBar label="SC+" progress={person.progress.scPlus} />
                   </div>
                 ) : (
-                  <div className="grid flex-1 place-items-center rounded-xl border border-dashed border-slate-200 px-3 text-center text-xs text-slate-400">
+                  <div className="grid min-h-16 flex-1 place-items-center rounded-xl border border-dashed border-slate-200 px-3 py-2 text-center text-xs text-slate-400">
                     No participa en la cuota de este día.
                   </div>
                 )}
