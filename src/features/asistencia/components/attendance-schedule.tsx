@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
 import { Modal } from "@/components/ui/modal";
+import { grossMinutes, defaultBreakMinutes, formatHours } from "@/features/asistencia/domain/schedule-time";
 import { isUnconfirmedResponse, requestErrorMessage, waitForResponse } from "@/lib/request-feedback";
 import {
   loadWeeklySchedule,
@@ -18,7 +19,7 @@ type Employee = {
   active: boolean;
 };
 type Kind = "A" | "C" | "AC" | "D" | "P" | "VAC" | "LIC";
-type Entry = { kind: Kind; start?: string; end?: string; hasBreak?: boolean };
+type Entry = { kind: Kind; start?: string; end?: string; hasBreak?: boolean; breakMinutes?: number };
 type CustomTarget = { employeeId: string; day: Date } | null;
 type Mode = "loading" | "view" | "edit" | "error";
 type ViewBy = "type" | "hours";
@@ -71,14 +72,18 @@ function makeWeek(value: string) {
     return day;
   });
 }
+function pauseMinutes(entry: Entry) {
+  if (!entry.hasBreak) return 0;
+  return entry.kind === "P"
+    ? entry.breakMinutes ?? defaultBreakMinutes(grossMinutes(entry.start, entry.end))
+    : defaultBreakMinutes(grossMinutes(entry.start, entry.end));
+}
+function durationMinutes(entry: Entry) {
+  if (["D", "VAC", "LIC"].includes(entry.kind)) return 0;
+  return Math.max(0, grossMinutes(entry.start, entry.end) - pauseMinutes(entry));
+}
 function duration(entry: Entry) {
-  if (["D", "VAC", "LIC"].includes(entry.kind) || !entry.start || !entry.end)
-    return 0;
-  const [startHour, startMinute] = entry.start.split(":").map(Number);
-  const [endHour, endMinute] = entry.end.split(":").map(Number);
-  const gross = (endHour * 60 + endMinute - startHour * 60 - startMinute) / 60;
-  const pause = entry.hasBreak ? (gross >= 10 ? 2 : 1) : 0;
-  return Math.max(0, gross - pause);
+  return formatHours(durationMinutes(entry));
 }
 /** Tipo a mostrar en la vista: un personalizado se clasifica por su hora de ingreso. */
 function viewType(entry: Entry): { code: Kind; note?: string } {
@@ -176,7 +181,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
     setNotice("");
   };
   const storeHours = (id: string) =>
-    days.reduce((sum, day) => sum + duration(entry(id, day)), 0);
+    formatHours(days.reduce((sum, day) => sum + durationMinutes(entry(id, day)), 0));
   const totalHours = (id: string) => storeHours(id) + (hasCapa ? 2 : 0);
   const targetStoreHours = hasCapa ? 46 : 48;
   const onLeave = (id: string) =>
@@ -205,6 +210,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
             start: item.start,
             end: item.end,
             hasBreak: item.hasBreak,
+            breakMinutes: item.breakMinutes,
           },
         ]),
       ),
@@ -261,7 +267,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
   };
   const saveCustom = () => {
     if (!target) return;
-    if (!custom.start || !custom.end || duration(custom) <= 0) {
+    if (!custom.start || !custom.end || durationMinutes(custom) <= 0 || durationMinutes(custom) > 720 || (custom.hasBreak && (!Number.isInteger(pauseMinutes(custom)) || pauseMinutes(custom) <= 0))) {
       setNotice("Revisa ingreso, salida y descanso del horario personalizado.");
       return;
     }
@@ -301,6 +307,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
               start: item.start ?? null,
               end: item.end ?? null,
               hasBreak: Boolean(item.hasBreak),
+              breakMinutes: pauseMinutes(item),
               hours: duration(item),
             };
           }),
@@ -337,7 +344,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
               month: "2-digit",
             }),
             item.kind === "P"
-              ? `${item.start} - ${item.end}`
+              ? `${item.start} - ${item.end}${item.hasBreak ? ` · Descanso ${formatHours(pauseMinutes(item))} h` : ""}`
               : labels[item.kind],
           ];
         }),
@@ -674,7 +681,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
           <div className="border-t border-slate-200 bg-slate-50/50 px-4 py-2 text-[11px] text-slate-500">
             A 7 h · C 7 h · AC 11 h (máx. 1) · Descanso máx. 1 · Meta{" "}
             {targetStoreHours} h tienda{hasCapa ? " + 2 h CAPA" : ""} ·
-            Personalizado: pausa de 2 h desde 10 h de tramo, si no 1 h
+            Personalizado: duración del descanso configurable
           </div>
         ) : mode === "view" ? (
           <div className="border-t border-slate-200 bg-slate-50/50 px-4 py-2 text-[11px] text-slate-500">
@@ -687,7 +694,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
       <Modal
         open={Boolean(target)}
         title="Horario personalizado"
-        description="Define ingreso, salida y si corresponde descanso."
+        description="Define ingreso, salida y duración del descanso."
         onClose={() => setTarget(null)}
         maxWidthClassName="max-w-md"
       >
@@ -730,18 +737,41 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
                 setCustom((current) => ({
                   ...current,
                   hasBreak: event.target.checked,
+                   breakMinutes: event.target.checked ? (current.breakMinutes || defaultBreakMinutes(grossMinutes(current.start, current.end))) : 0,
                 }))
               }
               className="size-4 rounded border-slate-300 text-indigo-600"
             />
             Corresponde descanso
           </label>
+          {custom.hasBreak ? (
+            <label className="block text-sm font-medium text-slate-700">
+              Duración del descanso
+              <select
+                value={pauseMinutes(custom)}
+                onChange={(event) =>
+                  setCustom((current) => ({ ...current, breakMinutes: Number(event.target.value) }))
+                }
+                className={`${fieldClass} mt-1.5 w-full`}
+              >
+                {Array.from(new Set([
+                  ...Array.from({ length: Math.max(0, Math.ceil(grossMinutes(custom.start, custom.end) / 30) - 1) }, (_, i) => (i + 1) * 30),
+                  pauseMinutes(custom),
+                ])).sort((a, b) => a - b).map((minutes) => (
+                  <option key={minutes} value={minutes}>{formatHours(minutes)} h</option>
+                ))}
+              </select>
+            </label>
+          ) : null}
           <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-600">
             Horas programadas: <b>{duration(custom)} h</b>.{" "}
             {custom.hasBreak
-              ? "El descanso se descuenta automáticamente: 2 h desde 10 h de tramo, o 1 h si es menor."
+              ? `Se descuentan ${formatHours(pauseMinutes(custom))} h de descanso.`
               : "No se descuenta pausa."}
           </p>
+          {durationMinutes(custom) <= 0 || durationMinutes(custom) > 720 ? (
+            <p className="text-xs text-rose-600">El turno debe tener entre 1 minuto y 12 horas efectivas. Revisa el ingreso, salida y descanso.</p>
+          ) : null}
           <div className="flex justify-end gap-2">
             <button
               type="button"
@@ -753,7 +783,8 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
             <button
               type="button"
               onClick={saveCustom}
-              className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white"
+              disabled={durationMinutes(custom) <= 0 || durationMinutes(custom) > 720 || (Boolean(custom.hasBreak) && pauseMinutes(custom) <= 0)}
+              className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50"
             >
               Aplicar
             </button>
