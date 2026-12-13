@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { grossMinutes, defaultBreakMinutes, storedBreakMinutes, formatHours } from "@/features/asistencia/domain/schedule-time";
+import { grossMinutes, defaultBreakMinutes, storedBreakMinutes, formatHours, coverageGaps, coverageMessage, minutesLabel } from "@/features/asistencia/domain/schedule-time";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 
@@ -32,8 +32,32 @@ export async function saveWeeklySchedule(input: unknown) {
        Math.round(row.hours * 60) !== net) return {ok:false,message:"Revisa las horas y la duración del descanso."};
    row.hours = formatHours(net);
  }
+ const dates = Array.from({length:7}, (_, index) => {
+   const day = new Date(`${parsed.data.weekStart}T00:00:00Z`);
+   day.setUTCDate(day.getUTCDate() + index);
+   return day.toISOString().slice(0,10);
+ });
+ const seen = new Set<string>();
+ for (const row of parsed.data.entries) {
+   const key = `${row.personaId}:${row.date}`;
+   if (!dates.includes(row.date) || seen.has(key)) return {ok:false,message:"Hay fechas fuera de la semana o turnos duplicados."};
+   seen.add(key);
+ }
+ for (const date of dates) {
+   const gaps = coverageGaps(parsed.data.entries.filter(row => row.date === date));
+   if (gaps.length) return {ok:false,message:`${date}: ${gaps.map(coverageMessage).join(" · ")}.`};
+ }
  const byPerson = new Map<string, typeof parsed.data.entries>(); for (const item of parsed.data.entries) byPerson.set(item.personaId,[...(byPerson.get(item.personaId)??[]),item]);
- for (const [personId, rows] of byPerson) { const onLeave=rows.every((row)=>row.kind==="VAC" || row.kind==="LIC"); const rest=rows.filter((row)=>row.kind==="D").length, ac=rows.filter((row)=>row.kind==="AC").length, storeHours=rows.reduce((sum,row)=>sum+Math.round(row.hours*60),0)/60; if (!onLeave && (rest>1 || ac>1 || storeHours !== (parsed.data.hasCapa?46:48))) return {ok:false,message:`El horario de ${personId} no cumple las horas o límites semanales.`}; }
+ for (const [personId, rows] of byPerson) {
+   if (rows.length !== 7) return {ok:false,message:`El horario de ${personId} debe contener los siete días de la semana.`};
+   const onLeave=rows.every(row=>row.kind==="VAC" || row.kind==="LIC");
+   const rest=rows.filter(row=>row.kind==="D").length, ac=rows.filter(row=>row.kind==="AC").length;
+   const totalMinutes=rows.reduce((sum,row)=>sum+Math.round(row.hours*60),0)+(parsed.data.hasCapa?120:0);
+   if (onLeave) continue;
+   const delta = totalMinutes - 48*60;
+   if (delta !== 0) return {ok:false,message:`El horario de ${personId} ${delta>0?`excede ${minutesLabel(delta)}`:`tiene un déficit de ${minutesLabel(-delta)}`} respecto a las 48 h semanales.`};
+   if (rest>1 || ac>1) return {ok:false,message:`El horario de ${personId} no cumple los límites semanales de descanso o turno AC.`};
+ }
  const { data: schedule, error } = await admin.from("horarios_semanales").upsert({tienda_id:parsed.data.storeId,semana_inicio:parsed.data.weekStart,tiene_capa:parsed.data.hasCapa,created_by:userId,updated_at:new Date().toISOString()},{onConflict:"tienda_id,semana_inicio"}).select("id").single();
  if (error || !schedule) return {ok:false,message:"No se pudo guardar el horario."};
  await admin.from("horarios_semanales_detalles").delete().eq("horario_id",schedule.id);

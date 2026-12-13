@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
 import { Modal } from "@/components/ui/modal";
-import { grossMinutes, defaultBreakMinutes, formatHours } from "@/features/asistencia/domain/schedule-time";
+import { grossMinutes, defaultBreakMinutes, formatHours, coverageGaps, coverageMessage, minutesLabel } from "@/features/asistencia/domain/schedule-time";
 import { isUnconfirmedResponse, requestErrorMessage, waitForResponse } from "@/lib/request-feedback";
 import {
   loadWeeklySchedule,
@@ -180,10 +180,14 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
     setEntries((current) => ({ ...current, [key(id, day)]: next }));
     setNotice("");
   };
-  const storeHours = (id: string) =>
-    formatHours(days.reduce((sum, day) => sum + durationMinutes(entry(id, day)), 0));
-  const totalHours = (id: string) => storeHours(id) + (hasCapa ? 2 : 0);
+  const storeMinutes = (id: string) =>
+    days.reduce((sum, day) => sum + durationMinutes(entry(id, day)), 0);
+  const storeHours = (id: string) => formatHours(storeMinutes(id));
+  const totalMinutes = (id: string) => storeMinutes(id) + (hasCapa ? 120 : 0);
+  const totalHours = (id: string) => formatHours(totalMinutes(id));
   const targetStoreHours = hasCapa ? 46 : 48;
+  const difference = (id: string) => totalMinutes(id) - 48 * 60;
+  const coverage = days.map((day) => storeId === "all" ? [] : coverageGaps(team.map((employee) => entry(employee.id, day))));
   const onLeave = (id: string) =>
     days.every((day) => ["VAC", "LIC"].includes(entry(id, day).kind));
 
@@ -283,12 +287,18 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
     const invalid = team.find(
       (employee) =>
         !onLeave(employee.id) &&
-        (storeHours(employee.id) !== targetStoreHours ||
+        (difference(employee.id) !== 0 ||
           acCount(employee.id) > 1 ||
           restCount(employee.id) > 1),
     );
     if (invalid) {
-      setNotice(`${invalid.name} no cumple las reglas semanales.`);
+      const delta = difference(invalid.id);
+      setNotice(`${invalid.name}: ${delta > 0 ? `excede ${minutesLabel(delta)} de las 48 h semanales.` : delta < 0 ? `le faltan ${minutesLabel(-delta)} para las 48 h semanales.` : "no cumple el límite de turnos AC o días de descanso."}`);
+      return;
+    }
+    const gapDay = coverage.findIndex((gaps) => gaps.length > 0);
+    if (gapDay >= 0) {
+      setNotice(`${days[gapDay].toLocaleDateString("es-PE", { weekday: "long", day: "2-digit", month: "2-digit" })}: ${coverage[gapDay].map(coverageMessage).join(" · ")}.`);
       return;
     }
     setSaving(true);
@@ -524,10 +534,10 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
                   <th className="min-w-52 px-4 py-3 text-xs font-semibold uppercase tracking-wide">
                     Colaborador
                   </th>
-                  {days.map((day) => (
+                  {days.map((day, index) => (
                     <th
                       key={day.toISOString()}
-                      className="min-w-32 px-2 py-3 text-center text-xs font-semibold"
+                      className={`min-w-32 px-2 py-3 text-center text-xs font-semibold ${coverage[index].length ? "bg-rose-50" : ""}`}
                     >
                       <span className="block uppercase tracking-wide text-slate-400">
                         {day.toLocaleDateString("es-PE", { weekday: "short" })}
@@ -538,6 +548,11 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
                           month: "2-digit",
                         })}
                       </span>
+                      {coverage[index].map((gap) => (
+                        <span key={`${gap.start}-${gap.end}`} className="mt-1 block text-[10px] font-medium leading-tight text-rose-700">
+                          {coverageMessage(gap)}
+                        </span>
+                      ))}
                     </th>
                   ))}
                   <th className={headCell}>Tienda</th>
@@ -657,9 +672,14 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
                       {hasCapa ? 2 : 0}
                     </td>
                     <td
-                      className={`text-center text-base font-bold ${totalHours(employee.id) === 48 ? "text-emerald-700" : "text-slate-800"}`}
+                      className={`px-1 py-2 text-center text-base font-bold ${difference(employee.id) === 0 ? "text-emerald-700" : !onLeave(employee.id) && difference(employee.id) > 0 ? "text-rose-700" : "text-slate-800"}`}
                     >
                       {totalHours(employee.id)}
+                      {!onLeave(employee.id) && difference(employee.id) !== 0 ? (
+                        <span className={`block whitespace-nowrap text-[10px] font-semibold ${difference(employee.id) > 0 ? "text-rose-700" : "text-amber-700"}`}>
+                          {difference(employee.id) > 0 ? `Exceso ${minutesLabel(difference(employee.id))}` : `Faltan ${minutesLabel(-difference(employee.id))}`}
+                        </span>
+                      ) : null}
                     </td>
                   </tr>
                 ))}
@@ -681,7 +701,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
           <div className="border-t border-slate-200 bg-slate-50/50 px-4 py-2 text-[11px] text-slate-500">
             A 7 h · C 7 h · AC 11 h (máx. 1) · Descanso máx. 1 · Meta{" "}
             {targetStoreHours} h tienda{hasCapa ? " + 2 h CAPA" : ""} ·
-            Personalizado: duración del descanso configurable
+            Personalizado: descanso configurable · Cobertura continua 09:00–22:00
           </div>
         ) : mode === "view" ? (
           <div className="border-t border-slate-200 bg-slate-50/50 px-4 py-2 text-[11px] text-slate-500">

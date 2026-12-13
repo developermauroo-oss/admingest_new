@@ -16,3 +16,31 @@ export function storedBreakMinutes(start: string | null | undefined, end: string
 export function formatHours(minutes: number): number {
   return Number((minutes / 60).toFixed(2));
 }
+
+export type CoverageGap = { start: number; end: number };
+export type CoverageEntry = { kind: string; start?: string | null; end?: string | null };
+export function coverageGaps(entries: CoverageEntry[]): CoverageGap[] {
+  const opening = 9 * 60, closing = 22 * 60;
+  const intervals = entries.filter(row => ["A","C","AC","P"].includes(row.kind) && row.start && row.end && /^([01]\d|2[0-3]):[0-5]\d$/.test(row.start) && /^([01]\d|2[0-3]):[0-5]\d$/.test(row.end))
+    .map(row => ({ start: Math.max(opening, Number(row.start!.slice(0,2))*60 + Number(row.start!.slice(3,5))), end: Math.min(closing, Number(row.end!.slice(0,2))*60 + Number(row.end!.slice(3,5))) }))
+    .filter(row => row.end > row.start).sort((a,b) => a.start-b.start);
+  const gaps = [];
+  let cursor = opening;
+  for (const row of intervals) {
+    if (row.start > cursor) gaps.push({start:cursor,end:row.start});
+    cursor = Math.max(cursor,row.end);
+  }
+  if (cursor < closing) gaps.push({start:cursor,end:closing});
+  return gaps;
+}
+export function clockLabel(minutes: number) {
+  return String(Math.floor(minutes/60)).padStart(2,"0")+":"+String(minutes%60).padStart(2,"0");
+}
+export function minutesLabel(minutes: number) {
+  const hours=Math.floor(minutes/60), remainder=minutes%60;
+  return [hours ? `${hours} h` : "", remainder ? `${remainder} min` : ""].filter(Boolean).join(" ") || "0 h";
+}
+export function coverageMessage(gap: CoverageGap) {
+  const label = gap.start === 540 && gap.end === 1320 ? "Sin turno" : gap.start === 540 ? "Sin apertura" : gap.end === 1320 ? "Sin cierre" : "Sin cobertura";
+  return `${label}: ${clockLabel(gap.start)}–${clockLabel(gap.end)} (${minutesLabel(gap.end-gap.start)})`;
+}
