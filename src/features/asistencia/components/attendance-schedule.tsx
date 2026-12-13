@@ -139,6 +139,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
   const [viewBy, setViewBy] = useState<ViewBy>("type");
   const [target, setTarget] = useState<CustomTarget>(null);
   const [calendarTarget, setCalendarTarget] = useState<CustomTarget>(null);
+  const [calendarEditing, setCalendarEditing] = useState(false);
   const [calendarKind, setCalendarKind] = useState<Kind>("P");
   const [calendarError, setCalendarError] = useState("");
   const [custom, setCustom] = useState<Entry>({
@@ -293,6 +294,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
   const openCalendarShift = (employeeId: string, day: Date) => {
     if (!editable || saving) return;
     setCalendarKind(entry(employeeId, day).kind);
+    setCalendarEditing(false);
     setCalendarError("");
     setCalendarTarget({ employeeId, day });
   };
@@ -417,18 +419,20 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
     year: "numeric",
   })}`;
 
+  const calendarEntry = calendarTarget ? entry(calendarTarget.employeeId, calendarTarget.day) : null;
+  const calendarEmployee = calendarTarget ? team.find((employee) => employee.id === calendarTarget.employeeId) : undefined;
   const headCell =
     "px-3 text-center text-xs font-semibold uppercase tracking-wide";
 
   return (
-    <div className="space-y-4">
+    <div className="w-full min-w-0 max-w-full space-y-4">
       {/* Barra de filtros y acciones: una fila en escritorio, máximo dos al reducir */}
-      <section className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
+      <section className="min-w-0 max-w-full rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
         <div className="flex flex-wrap items-center gap-2">
           <select
             aria-label="Tienda"
             disabled={saving}
-            className={`${fieldClass} min-w-[11rem] flex-1 sm:max-w-xs`}
+            className={`${fieldClass} w-full min-w-0 max-w-full sm:w-auto sm:min-w-[11rem] sm:flex-1 sm:max-w-xs`}
             value={storeId}
             onChange={(event) => changeStore(event.target.value)}
           >
@@ -442,7 +446,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
           <input
             aria-label="Semana"
             disabled={saving}
-            className={`${fieldClass} w-44 shrink-0`}
+            className={`${fieldClass} w-44 min-w-0 max-w-full`}
             type="date"
             value={weekStart}
             onChange={(event) => {
@@ -472,12 +476,12 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
             </span>
           ) : null}
 
-          <div className="ml-auto flex shrink-0 flex-wrap items-center gap-2">
+          <div className="flex w-full min-w-0 max-w-full flex-wrap items-center gap-2 xl:ml-auto xl:w-auto xl:flex-1 xl:justify-end">
             {mode === "view" || isEdit ? (
               <div
                 role="group"
                 aria-label="Vista"
-                className="inline-flex h-10 shrink-0 items-center rounded-lg bg-slate-100 p-1 text-sm font-semibold"
+                className="flex h-10 w-full min-w-0 items-center rounded-lg bg-slate-100 p-1 text-xs font-semibold sm:w-auto sm:text-sm"
               >
                 {(isEdit
                   ? ([["type", "Tabla"], ["calendar", "Calendario"]] as const)
@@ -489,7 +493,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
                     aria-pressed={viewBy === value || (isEdit && viewBy === "hours" && value === "type")}
                     disabled={saving}
                     onClick={() => setViewBy(value)}
-                    className={`h-8 whitespace-nowrap rounded-md px-3 transition ${
+                    className={`h-8 min-w-0 flex-1 whitespace-nowrap rounded-md px-1.5 transition sm:flex-none sm:px-3 ${
                       viewBy === value || (isEdit && viewBy === "hours" && value === "type")
                         ? "bg-white text-indigo-700 shadow-sm"
                         : "text-slate-500 hover:text-slate-700"
@@ -504,7 +508,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
               type="button"
               onClick={exportExcel}
               disabled={mode === "loading" || mode === "error"}
-              className={ghostBtn}
+              className={`${ghostBtn} max-w-full grow sm:grow-0`}
             >
               Exportar Excel
             </button>
@@ -516,7 +520,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
                   setNotice("");
                   setMode("edit");
                 }}
-                className={primaryBtn}
+                className={`${primaryBtn} max-w-full grow sm:grow-0`}
               >
                 Editar horario
               </button>
@@ -528,7 +532,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
                     type="button"
                     onClick={reloadSchedule}
                     disabled={saving}
-                    className={ghostBtn}
+                    className={`${ghostBtn} max-w-full grow sm:grow-0`}
                   >
                     Cancelar
                   </button>
@@ -537,7 +541,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
                   type="button"
                   disabled={!editable || saving}
                   onClick={save}
-                  className={primaryBtn}
+                  className={`${primaryBtn} max-w-full grow sm:grow-0`}
                 >
                   {saving ? "Guardando..." : "Guardar horario"}
                 </button>
@@ -555,7 +559,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
         ) : null}
       </section>
 
-      <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+      <section className="min-w-0 max-w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
         {mode === "loading" ? (
           <p className="px-5 py-12 text-center text-sm text-slate-400">
             Cargando horario...
@@ -598,7 +602,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
             />
           )
         ) : (
-          <div className="overflow-x-auto">
+          <div className="w-full min-w-0 max-w-full overflow-x-auto overscroll-x-contain">
             <table className="w-full min-w-[1100px] text-left text-sm [&_td]:border-l [&_td]:border-slate-200 [&_th]:border-l [&_th]:border-slate-200 [&_td:first-child]:border-l-0 [&_th:first-child]:border-l-0">
               <thead className="border-b border-slate-300 bg-slate-50/80 text-slate-500">
                 <tr>
@@ -784,28 +788,65 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
 
       <Modal
         open={Boolean(calendarTarget)}
-        title="Editar turno"
-        description={calendarTarget ? `${team.find((employee) => employee.id === calendarTarget.employeeId)?.name ?? ""} · ${calendarTarget.day.toLocaleDateString("es-PE", { weekday: "long", day: "2-digit", month: "long" })}` : undefined}
+        title={calendarEditing ? "Editar turno" : "Detalle del turno"}
+        description={calendarTarget ? calendarTarget.day.toLocaleDateString("es-PE", { weekday: "long", day: "2-digit", month: "long", year: "numeric" }) : undefined}
         onClose={() => setCalendarTarget(null)}
-        maxWidthClassName="max-w-md"
+        maxWidthClassName="max-w-sm"
       >
-        <div className="space-y-4">
-          <label className="block text-sm font-medium text-slate-700">
-            Tipo de turno
-            <select
-              value={calendarKind}
-              onChange={(event) => { setCalendarKind(event.target.value as Kind); setCalendarError(""); }}
-              className={`${fieldClass} mt-1.5 w-full`}
-            >
-              {Object.entries(labels).map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
-            </select>
-          </label>
-          {calendarError ? <p role="alert" className="text-xs text-rose-600">{calendarError}</p> : null}
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setCalendarTarget(null)} className={ghostBtn}>Cancelar</button>
-            <button type="button" onClick={applyCalendarShift} disabled={saving} className={primaryBtn}>{calendarKind === "P" ? "Configurar horario" : "Aplicar"}</button>
+        {calendarTarget && calendarEntry ? (
+          <div className="min-w-0 space-y-4">
+            <div className="min-w-0">
+              <p className="break-words text-base font-semibold text-slate-900">{calendarEmployee?.name}</p>
+              <p className="break-words text-xs text-slate-500">{calendarEmployee?.role}</p>
+              <span className={`mt-2 inline-flex max-w-full rounded-md border px-2 py-1 text-xs font-semibold ${tone(calendarEntry.kind)}`}>
+                {calendarEntry.kind === "P" ? `Personalizado · ${viewType(calendarEntry).note ?? ""}` : labels[calendarEntry.kind]}
+              </span>
+            </div>
+            {calendarEntry.start && calendarEntry.end ? (
+              <>
+                <div className="grid min-w-0 grid-cols-2 divide-x divide-slate-200 overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
+                  <div className="min-w-0 p-3">
+                    <p className="text-xs text-slate-500">Ingreso</p>
+                    <p className="mt-1 text-xl font-semibold tabular-nums text-slate-800">{calendarEntry.start}</p>
+                  </div>
+                  <div className="min-w-0 p-3">
+                    <p className="text-xs text-slate-500">Salida</p>
+                    <p className="mt-1 text-xl font-semibold tabular-nums text-slate-800">{calendarEntry.end}</p>
+                    {calendarEntry.end === "00:00" ? <p className="text-[10px] text-slate-500">Día siguiente</p> : null}
+                  </div>
+                </div>
+                <dl className="space-y-2 text-sm">
+                  <div className="flex items-center justify-between gap-2"><dt className="text-slate-500">Duración del turno</dt><dd className="font-medium tabular-nums text-slate-800">{minutesLabel(grossMinutes(calendarEntry.start, calendarEntry.end))}</dd></div>
+                  <div className="flex items-center justify-between gap-2"><dt className="text-slate-500">Descanso</dt><dd className="font-medium tabular-nums text-slate-800">{pauseMinutes(calendarEntry) ? minutesLabel(pauseMinutes(calendarEntry)) : "Sin descanso"}</dd></div>
+                  <div className="flex items-center justify-between gap-2 rounded-lg bg-indigo-50 px-3 py-2.5"><dt className="font-semibold text-indigo-800">Horas efectivas</dt><dd className="font-bold tabular-nums text-indigo-800">{minutesLabel(durationMinutes(calendarEntry))}</dd></div>
+                </dl>
+              </>
+            ) : (
+              <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-600">Sin horas de trabajo programadas para este día.</p>
+            )}
+            {calendarEditing ? (
+              <label className="block text-sm font-medium text-slate-700">
+                Tipo de turno
+                <select
+                  value={calendarKind}
+                  onChange={(event) => { setCalendarKind(event.target.value as Kind); setCalendarError(""); }}
+                  className={`${fieldClass} mt-1.5 w-full min-w-0`}
+                >
+                  {Object.entries(labels).map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
+                </select>
+              </label>
+            ) : null}
+            {calendarError ? <p role="alert" className="text-xs text-rose-600">{calendarError}</p> : null}
+            <div className="flex flex-wrap justify-end gap-2">
+              <button type="button" onClick={() => setCalendarTarget(null)} className={ghostBtn}>{calendarEditing ? "Cancelar" : "Cerrar"}</button>
+              {calendarEditing ? (
+                <button type="button" onClick={applyCalendarShift} disabled={saving} className={primaryBtn}>{calendarKind === "P" ? "Configurar horario" : "Aplicar"}</button>
+              ) : editable ? (
+                <button type="button" onClick={() => setCalendarEditing(true)} disabled={saving} className={primaryBtn}>Editar turno</button>
+              ) : null}
+            </div>
           </div>
-        </div>
+        ) : null}
       </Modal>
 
       <Modal
