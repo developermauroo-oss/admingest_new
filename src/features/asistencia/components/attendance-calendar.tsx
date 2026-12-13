@@ -49,10 +49,11 @@ function gapMinutes(gaps: CoverageGap[]) {
   return gaps.reduce((sum, gap) => sum + gap.end - gap.start, 0);
 }
 
-export function AttendanceCalendar({ days, balances, disabled, onEdit }: {
+export function AttendanceCalendar({ days, balances, disabled, canEdit, onEdit }: {
   days: Day[];
   balances: Balance[];
   disabled: boolean;
+  canEdit: boolean;
   onEdit: (employeeId: string, day: Date) => void;
 }) {
   const week = days.map(prepareDay);
@@ -143,7 +144,7 @@ export function AttendanceCalendar({ days, balances, disabled, onEdit }: {
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-slate-200 px-3 py-3 text-[11px] text-slate-500">
         {[["Apertura","bg-sky-200"],["Cierre","bg-violet-200"],["AC","bg-amber-200"],["Sin cobertura","bg-rose-200"]].map(([label,color]) => <span key={label} className="inline-flex items-center gap-1.5"><span className={"size-2.5 rounded-sm " + color} />{label}</span>)}
-        <span className="ml-auto text-slate-500">Pulsa un turno para ver sus horas y editarlo.</span>
+        <span className="ml-auto text-slate-500">{canEdit ? "Pulsa un turno para ver sus horas y editarlo." : "Pulsa un turno para ver sus horas."}</span>
         <p className="w-full text-[10px] text-slate-500">Vista extendida 07:00–00:00 (medianoche del día siguiente). La cobertura obligatoria se valida de 09:00 a 22:00; las franjas grises son adicionales. No se ubican las pausas dentro del turno.</p>
       </div>
       <div className="border-t border-slate-200 px-3 py-3 sm:px-5">
