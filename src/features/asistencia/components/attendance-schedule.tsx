@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
 import { Modal } from "@/components/ui/modal";
+import { AttendanceCalendar } from "@/features/asistencia/components/attendance-calendar";
 import { grossMinutes, defaultBreakMinutes, formatHours, coverageGaps, coverageMessage, minutesLabel } from "@/features/asistencia/domain/schedule-time";
 import { isUnconfirmedResponse, requestErrorMessage, waitForResponse } from "@/lib/request-feedback";
 import {
@@ -22,7 +23,7 @@ type Kind = "A" | "C" | "AC" | "D" | "P" | "VAC" | "LIC";
 type Entry = { kind: Kind; start?: string; end?: string; hasBreak?: boolean; breakMinutes?: number };
 type CustomTarget = { employeeId: string; day: Date } | null;
 type Mode = "loading" | "view" | "edit" | "error";
-type ViewBy = "type" | "hours";
+type ViewBy = "type" | "hours" | "calendar";
 type LoadResult = Awaited<ReturnType<typeof loadWeeklySchedule>>;
 
 const presets: Record<Exclude<Kind, "P">, Entry> = {
@@ -135,6 +136,9 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
   const [hasSaved, setHasSaved] = useState(false);
   const [viewBy, setViewBy] = useState<ViewBy>("type");
   const [target, setTarget] = useState<CustomTarget>(null);
+  const [calendarTarget, setCalendarTarget] = useState<CustomTarget>(null);
+  const [calendarKind, setCalendarKind] = useState<Kind>("P");
+  const [calendarError, setCalendarError] = useState("");
   const [custom, setCustom] = useState<Entry>({
     kind: "P",
     start: "14:00",
@@ -160,14 +164,15 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
   const restCount = (id: string) =>
     days.filter((day) => entry(id, day).kind === "D").length;
   const update = (id: string, day: Date, next: Entry) => {
-    if (!editable) return;
+    if (!editable || saving) return false;
     if (
       next.kind === "AC" &&
       entry(id, day).kind !== "AC" &&
       acCount(id) >= 1
     ) {
       setNotice("Solo se permite un turno AC por colaborador y semana.");
-      return;
+      setCalendarError("Solo se permite un turno AC por colaborador y semana.");
+      return false;
     }
     if (
       next.kind === "D" &&
@@ -175,10 +180,12 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
       restCount(id) >= 1
     ) {
       setNotice("Solo se permite un día de descanso por colaborador y semana.");
-      return;
+      setCalendarError("Solo se permite un día de descanso por colaborador y semana.");
+      return false;
     }
     setEntries((current) => ({ ...current, [key(id, day)]: next }));
     setNotice("");
+    return true;
   };
   const storeMinutes = (id: string) =>
     days.reduce((sum, day) => sum + durationMinutes(entry(id, day)), 0);
@@ -275,8 +282,31 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
       setNotice("Revisa ingreso, salida y descanso del horario personalizado.");
       return;
     }
-    update(target.employeeId, target.day, custom);
-    setTarget(null);
+    if (update(target.employeeId, target.day, custom)) {
+      setMode("edit");
+      setTarget(null);
+    }
+  };
+  const openCalendarShift = (employeeId: string, day: Date) => {
+    if (!editable || saving) return;
+    setCalendarKind(entry(employeeId, day).kind);
+    setCalendarError("");
+    setCalendarTarget({ employeeId, day });
+  };
+  const applyCalendarShift = () => {
+    if (!calendarTarget || saving) return;
+    const { employeeId, day } = calendarTarget;
+    if (calendarKind === "P") {
+      const current = entry(employeeId, day);
+      setCustom(current.start && current.end
+        ? { ...current, kind: "P", breakMinutes: pauseMinutes(current) }
+        : { kind: "P", start: "14:00", end: "22:00", hasBreak: false });
+      setTarget(calendarTarget);
+      setCalendarTarget(null);
+    } else if (update(employeeId, day, presets[calendarKind])) {
+      setMode("edit");
+      setCalendarTarget(null);
+    }
   };
   const save = async () => {
     if (saving) return;
@@ -434,25 +464,24 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
           ) : null}
 
           <div className="ml-auto flex shrink-0 flex-wrap items-center gap-2">
-            {mode === "view" ? (
+            {mode === "view" || isEdit ? (
               <div
                 role="group"
                 aria-label="Vista"
                 className="inline-flex h-10 shrink-0 items-center rounded-lg bg-slate-100 p-1 text-sm font-semibold"
               >
-                {(
-                  [
-                    ["type", "Por tipo"],
-                    ["hours", "Por horas"],
-                  ] as const
+                {(isEdit
+                  ? ([["type", "Tabla"], ["calendar", "Calendario"]] as const)
+                  : ([["type", "Por tipo"], ["hours", "Por horas"], ["calendar", "Calendario"]] as const)
                 ).map(([value, text]) => (
                   <button
                     key={value}
                     type="button"
-                    aria-pressed={viewBy === value}
+                    aria-pressed={viewBy === value || (isEdit && viewBy === "hours" && value === "type")}
+                    disabled={saving}
                     onClick={() => setViewBy(value)}
                     className={`h-8 whitespace-nowrap rounded-md px-3 transition ${
-                      viewBy === value
+                      viewBy === value || (isEdit && viewBy === "hours" && value === "type")
                         ? "bg-white text-indigo-700 shadow-sm"
                         : "text-slate-500 hover:text-slate-700"
                     }`}
@@ -526,6 +555,39 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
           <div className="px-5 py-12 text-center">
             <button type="button" className={ghostBtn} onClick={reloadSchedule}>Volver a cargar el horario</button>
           </div>
+        ) : viewBy === "calendar" ? (
+          storeId === "all" ? (
+            <p className="px-5 py-12 text-center text-sm text-slate-500">Selecciona una tienda para visualizar su calendario y cobertura.</p>
+          ) : (
+            <AttendanceCalendar
+              days={days.map((day, index) => ({
+                date: day,
+                gaps: coverage[index],
+                shifts: team.map((employee) => {
+                  const item = entry(employee.id, day);
+                  return {
+                    employeeId: employee.id,
+                    name: employee.name,
+                    kind: item.kind,
+                    colorKind: viewType(item).code,
+                    start: item.start,
+                    end: item.end,
+                    breakMinutes: pauseMinutes(item),
+                    effectiveMinutes: durationMinutes(item),
+                    label: offLabels[item.kind] ?? labels[item.kind],
+                  };
+                }),
+              }))}
+              balances={team.map((employee) => ({
+                id: employee.id,
+                name: employee.name,
+                minutes: totalMinutes(employee.id),
+                onLeave: onLeave(employee.id),
+              }))}
+              disabled={!editable || saving}
+              onEdit={openCalendarShift}
+            />
+          )
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[1100px] text-left text-sm [&_td]:border-l [&_td]:border-slate-200 [&_th]:border-l [&_th]:border-slate-200 [&_td:first-child]:border-l-0 [&_th:first-child]:border-l-0">
@@ -710,6 +772,32 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
           </div>
         ) : null}
       </section>
+
+      <Modal
+        open={Boolean(calendarTarget)}
+        title="Editar turno"
+        description={calendarTarget ? `${team.find((employee) => employee.id === calendarTarget.employeeId)?.name ?? ""} · ${calendarTarget.day.toLocaleDateString("es-PE", { weekday: "long", day: "2-digit", month: "long" })}` : undefined}
+        onClose={() => setCalendarTarget(null)}
+        maxWidthClassName="max-w-md"
+      >
+        <div className="space-y-4">
+          <label className="block text-sm font-medium text-slate-700">
+            Tipo de turno
+            <select
+              value={calendarKind}
+              onChange={(event) => { setCalendarKind(event.target.value as Kind); setCalendarError(""); }}
+              className={`${fieldClass} mt-1.5 w-full`}
+            >
+              {Object.entries(labels).map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
+            </select>
+          </label>
+          {calendarError ? <p role="alert" className="text-xs text-rose-600">{calendarError}</p> : null}
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setCalendarTarget(null)} className={ghostBtn}>Cancelar</button>
+            <button type="button" onClick={applyCalendarShift} disabled={saving} className={primaryBtn}>{calendarKind === "P" ? "Configurar horario" : "Aplicar"}</button>
+          </div>
+        </div>
+      </Modal>
 
       <Modal
         open={Boolean(target)}
