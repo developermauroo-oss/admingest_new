@@ -9,7 +9,7 @@ export type PersonaRow = {
   id: string; nombres: string; apellidos: string; puesto: string;
   puesto_id?: string; documento?: string | null; telefono?: string | null; email?: string | null;
   authorized_role?: "zonal" | "supervisor" | null;
-  tiendas: { id: string; nombre: string }[];
+  tiendas: { id: string; nombre: string; codigo?: string }[];
   is_active: boolean; puede_vender: boolean; estado_laboral: "activo" | "vacaciones";
 };
 
@@ -49,10 +49,11 @@ export async function loadPersonalData() {
     ? null
     : (assignments ?? []).filter((row) => row.persona_id === profile.persona_id || row.user_id === userId).map((row) => row.tienda_id);
   const [{ data: stores }, { data: promoterAssignments }] = await Promise.all([
-    storeIds === null ? admin.from("tiendas").select("id, nombre") : admin.from("tiendas").select("id, nombre").in("id", storeIds),
+    storeIds === null ? admin.from("tiendas").select("id, nombre, codigo") : admin.from("tiendas").select("id, nombre, codigo").in("id", storeIds),
     admin.from("tienda_promotores").select("persona_id, tienda_id").is("valid_to", null),
   ]);
   const storeNameById = new Map((stores ?? []).map((store) => [store.id, store.nombre]));
+  const storeCodeById = new Map((stores ?? []).map((store) => [store.id, store.codigo]));
   const assignedPeople = new Map<string, string[]>();
   for (const row of assignments ?? []) {
     if (row.persona_id && storeNameById.has(row.tienda_id)) assignedPeople.set(row.persona_id, [...(assignedPeople.get(row.persona_id) ?? []), row.tienda_id]);
@@ -66,7 +67,7 @@ export async function loadPersonalData() {
     .map((row) => {
       const job = Array.isArray(row.puestos) ? row.puestos[0] : row.puestos;
       const ids = [...new Set(assignedPeople.get(row.id) ?? [])];
-      return { id: row.id, puesto_id: row.puesto_id, nombres: row.nombres, apellidos: row.apellidos, documento: row.documento, telefono: row.telefono, email: row.email, puesto: job?.nombre ?? "Sin cargo registrado", tiendas: ids.map((id) => ({ id, nombre: storeNameById.get(id)! })), is_active: Boolean(row.is_active), puede_vender: Boolean(row.puede_vender), estado_laboral: row.estado_laboral === "vacaciones" ? "vacaciones" : "activo", authorized_role: authorizedRole.get(row.id) ?? null } satisfies PersonaRow;
+      return { id: row.id, puesto_id: row.puesto_id, nombres: row.nombres, apellidos: row.apellidos, documento: row.documento, telefono: row.telefono, email: row.email, puesto: job?.nombre ?? "Sin cargo registrado", tiendas: ids.map((id) => ({ id, nombre: storeNameById.get(id)!, codigo: storeCodeById.get(id) ?? undefined })), is_active: Boolean(row.is_active), puede_vender: Boolean(row.puede_vender), estado_laboral: row.estado_laboral === "vacaciones" ? "vacaciones" : "activo", authorized_role: authorizedRole.get(row.id) ?? null } satisfies PersonaRow;
     });
   return { role: profile.role, puestos: (puestoRows ?? []) as PuestoRow[], personas };
 }

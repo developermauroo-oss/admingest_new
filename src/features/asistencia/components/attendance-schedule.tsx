@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import * as XLSX from "xlsx";
+import { downloadWeeklySchedule } from "@/features/asistencia/domain/schedule-export";
 import { Modal } from "@/components/ui/modal";
 import { AttendanceCalendar } from "@/features/asistencia/components/attendance-calendar";
 import { grossMinutes, defaultBreakMinutes, formatHours, coverageGaps, coverageMessage, minutesLabel, weeklyHourBalance } from "@/features/asistencia/domain/schedule-time";
@@ -14,8 +14,10 @@ import {
 type Employee = {
   id: string;
   name: string;
+  exportName: string;
+  document?: string | null;
   role: string;
-  stores: { id: string; nombre: string }[];
+  stores: { id: string; nombre: string; codigo?: string }[];
   canSell: boolean;
   active: boolean;
 };
@@ -373,32 +375,37 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
     setLoadAttempt((attempt) => attempt + 1);
   };
   const exportExcel = () => {
-    const rows = team.map((employee) => ({
-      Colaborador: employee.name,
-      Cargo: employee.role,
-      ...Object.fromEntries(
-        days.map((day) => {
-          const item = entry(employee.id, day);
-          return [
-            day.toLocaleDateString("es-PE", {
-              day: "2-digit",
-              month: "2-digit",
-            }),
-            item.kind === "P"
-              ? `${item.start} - ${item.end}${item.hasBreak ? ` · Descanso ${formatHours(pauseMinutes(item))} h` : ""}`
-              : labels[item.kind],
-          ];
-        }),
-      ),
-      "Horas tienda": storeHours(employee.id),
-      CAPA: hasCapa ? 2 : 0,
-      Total: totalHours(employee.id),
-      "Horas extras": formatHours(hourBalance(employee.id).extraMinutes),
-    }));
-    const sheet = XLSX.utils.json_to_sheet(rows);
-    const book = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(book, sheet, "Horario");
-    XLSX.writeFile(book, `horario-${dateValue(days[0])}.xlsx`);
+    if (storeId === "all") {
+      setNotice("Selecciona una tienda para exportar su horario.");
+      return;
+    }
+    const store = team.flatMap((employee) => employee.stores).find((item) => item.id === storeId);
+    if (!store) {
+      setNotice("No se encontró la tienda del horario.");
+      return;
+    }
+    try {
+      downloadWeeklySchedule({
+        storeName: store.nombre,
+        storeCode: store.codigo ?? "",
+        dates: days.map(dateValue),
+        employees: team.map((employee) => ({
+          name: employee.exportName,
+          document: employee.document ?? "",
+          role: employee.role,
+          shifts: days.map((day) => {
+            const item = entry(employee.id, day);
+            return { kind: item.kind, start: item.start, end: item.end, minutes: durationMinutes(item) };
+          }),
+          capaMinutes: hasCapa ? 120 : 0,
+          totalMinutes: totalMinutes(employee.id),
+          extraMinutes: hourBalance(employee.id).extraMinutes,
+          missingMinutes: hourBalance(employee.id).missingMinutes,
+        })),
+      });
+    } catch {
+      setNotice("No se pudo generar el archivo Excel.");
+    }
   };
 
   const rangeLabel = `${days[0].toLocaleDateString("es-PE", {
