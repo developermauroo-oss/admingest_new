@@ -839,6 +839,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
               />
             </label>
           </div>
+          {custom.end === "00:00" && custom.start && custom.start !== "00:00" ? <p className="text-xs text-slate-500">La salida a las 00:00 corresponde a la medianoche del día siguiente.</p> : null}
           <label className="flex items-center gap-2 text-sm font-medium text-slate-700">
             <input
               type="checkbox"

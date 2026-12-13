@@ -1,6 +1,6 @@
 "use client";
 
-import { clockLabel, coverageMessage, grossMinutes, minutesLabel, weeklyHourBalance, type CoverageGap } from "@/features/asistencia/domain/schedule-time";
+import { clockLabel, coverageMessage, shiftInterval, minutesLabel, weeklyHourBalance, type CoverageGap } from "@/features/asistencia/domain/schedule-time";
 import { packCalendarShifts } from "@/features/asistencia/domain/schedule-calendar";
 
 type Shift = {
@@ -17,10 +17,11 @@ type Shift = {
 type Day = { date: Date; gaps: CoverageGap[]; shifts: Shift[] };
 type Balance = { id: string; name: string; minutes: number; onLeave: boolean };
 
-const OPEN = 540, CLOSE = 1320, SPAN = CLOSE - OPEN;
+const OPEN = 420, CLOSE = 1440, SPAN = CLOSE - OPEN;
+const REQUIRED_OPEN = 540, REQUIRED_CLOSE = 1320;
 const HOUR_HEIGHT = 42;
 const HEIGHT = SPAN / 60 * HOUR_HEIGHT;
-const HOURS = Array.from({ length: 14 }, (_, index) => OPEN + index * 60);
+const HOURS = Array.from({ length: SPAN / 60 + 1 }, (_, index) => OPEN + index * 60);
 const colors: Record<string, string> = {
   A: "border-sky-200 bg-sky-100 text-sky-900",
   C: "border-violet-200 bg-violet-100 text-violet-900",
@@ -32,9 +33,11 @@ const size = (minutes: number) => minutes / SPAN * 100;
 
 function prepareDay(day: Day) {
   const intervals = day.shifts.flatMap((shift) => {
-    if (!["A", "C", "AC", "P"].includes(shift.kind) || !grossMinutes(shift.start, shift.end)) return [];
-    const startMinute = Math.max(OPEN, grossMinutes("00:00", shift.start));
-    const endMinute = Math.min(CLOSE, grossMinutes("00:00", shift.end));
+    if (!["A", "C", "AC", "P"].includes(shift.kind)) return [];
+    const interval = shiftInterval(shift.start, shift.end);
+    if (!interval) return [];
+    const startMinute = Math.max(OPEN, interval.startMinute);
+    const endMinute = Math.min(CLOSE, interval.endMinute);
     return endMinute > startMinute ? [{ ...shift, startMinute, endMinute }] : [];
   });
   const packed = packCalendarShifts(intervals);
@@ -55,7 +58,7 @@ export function AttendanceCalendar({ days, balances, disabled, onEdit }: {
   const week = days.map(prepareDay);
   const covered = week.filter((day) => !day.gaps.length).length;
   const missing = week.reduce((sum, day) => sum + gapMinutes(day.gaps), 0);
-  const noOpening = week.filter((day) => day.gaps.some((gap) => gap.start === OPEN)).length;
+  const noOpening = week.filter((day) => day.gaps.some((gap) => gap.start === REQUIRED_OPEN)).length;
   const widths = week.map((day) => Math.max(140, day.lanes * 92 + 8));
   const columns = "58px " + widths.map((width) => "minmax(" + width + "px, 1fr)").join(" ");
   const minWidth = 58 + widths.reduce((sum, width) => sum + width, 0);
@@ -87,10 +90,12 @@ export function AttendanceCalendar({ days, balances, disabled, onEdit }: {
             </div>
           ))}
           <div className="sticky left-0 z-20 border-r border-slate-200 bg-white" style={{ height: HEIGHT }}>
-            {HOURS.map((hour) => <span key={hour} className="absolute right-2 -translate-y-1/2 text-[10px] tabular-nums text-slate-500" style={{ top: position(hour) + "%", transform: hour === OPEN ? "none" : hour === CLOSE ? "translateY(-100%)" : undefined }}>{clockLabel(hour)}</span>)}
+            {HOURS.map((hour) => <span key={hour} className="absolute right-2 -translate-y-1/2 text-[10px] tabular-nums text-slate-500" style={{ top: position(hour) + "%", transform: hour === OPEN ? "none" : hour === CLOSE ? "translateY(-100%)" : undefined }}>{hour === CLOSE ? "00:00" : clockLabel(hour)}</span>)}
           </div>
           {week.map((day) => (
             <div key={"timeline-" + day.date.toISOString()} className="relative border-r border-slate-200 bg-white" style={{ height: HEIGHT }}>
+              <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bg-slate-50" style={{ top: 0, height: size(REQUIRED_OPEN-OPEN) + "%" }} />
+              <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bg-slate-50" style={{ top: position(REQUIRED_CLOSE) + "%", height: size(CLOSE-REQUIRED_CLOSE) + "%" }} />
               {HOURS.slice(0,-1).map((hour) => <div key={hour} className="pointer-events-none absolute inset-x-0 border-t border-dashed border-slate-200" style={{ top: position(hour) + "%" }} />)}
               {day.gaps.map((gap) => (
                 <div key={gap.start} title={coverageMessage(gap)} className="pointer-events-none absolute inset-x-0 z-10 flex items-center justify-center overflow-hidden border-y border-dashed border-rose-300 bg-rose-100/90 px-1 text-center" style={{ top: position(gap.start) + "%", height: size(gap.end-gap.start) + "%" }}>
@@ -138,7 +143,7 @@ export function AttendanceCalendar({ days, balances, disabled, onEdit }: {
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-slate-200 px-3 py-3 text-[11px] text-slate-500">
         {[["Apertura","bg-sky-200"],["Cierre","bg-violet-200"],["AC","bg-amber-200"],["Sin cobertura","bg-rose-200"]].map(([label,color]) => <span key={label} className="inline-flex items-center gap-1.5"><span className={"size-2.5 rounded-sm " + color} />{label}</span>)}
         <span className="ml-auto text-slate-500">Pulsa un turno para editarlo.</span>
-        <p className="w-full text-[10px] text-slate-500">La cobertura corresponde al intervalo programado de ingreso y salida; no ubica las pausas dentro del turno.</p>
+        <p className="w-full text-[10px] text-slate-500">Vista extendida 07:00–00:00 (medianoche del día siguiente). La cobertura obligatoria se valida de 09:00 a 22:00; las franjas grises son adicionales. No se ubican las pausas dentro del turno.</p>
       </div>
       <div className="border-t border-slate-200 px-3 py-3 sm:px-5">
         <p className="mb-3 text-sm font-semibold text-slate-800">Balance semanal · meta 48 h</p>

@@ -1,9 +1,12 @@
-export function grossMinutes(start?: string | null, end?: string | null): number {
-  if (!start || !end || !/^([01]\d|2[0-3]):[0-5]\d$/.test(start) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(end)) return 0;
-  const [sh, sm] = start.split(":").map(Number);
-  const [eh, em] = end.split(":").map(Number);
-  return Math.max(0, eh * 60 + em - sh * 60 - sm);
+export function shiftInterval(start?: string | null, end?: string | null){
+  if (!start || !end || !/^([01]\d|2[0-3]):[0-5]\d$/.test(start) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(end)) return null;
+  const [sh,sm] = start.split(":").map(Number);
+  const [eh,em] = end.split(":").map(Number);
+  const startMinute=sh*60+sm;
+  const endMinute=eh===0 && em===0 && startMinute>0 ? 1440 : eh*60+em;
+  return endMinute>startMinute ? {startMinute,endMinute} : null;
 }
+export function grossMinutes(start?: string | null, end?: string | null): number{const interval=shiftInterval(start,end);return interval ? interval.endMinute-interval.startMinute : 0;}
 export function defaultBreakMinutes(gross: number): number {
   return gross >= 600 ? 120 : 60;
 }
@@ -21,9 +24,11 @@ export type CoverageGap = { start: number; end: number };
 export type CoverageEntry = { kind: string; start?: string | null; end?: string | null };
 export function coverageGaps(entries: CoverageEntry[]): CoverageGap[] {
   const opening = 9 * 60, closing = 22 * 60;
-  const intervals = entries.filter(row => ["A","C","AC","P"].includes(row.kind) && row.start && row.end && /^([01]\d|2[0-3]):[0-5]\d$/.test(row.start) && /^([01]\d|2[0-3]):[0-5]\d$/.test(row.end))
-    .map(row => ({ start: Math.max(opening, Number(row.start!.slice(0,2))*60 + Number(row.start!.slice(3,5))), end: Math.min(closing, Number(row.end!.slice(0,2))*60 + Number(row.end!.slice(3,5))) }))
-    .filter(row => row.end > row.start).sort((a,b) => a.start-b.start);
+  const intervals = entries.flatMap(row => {
+    if (!["A","C","AC","P"].includes(row.kind)) return [];
+    const interval = shiftInterval(row.start, row.end);
+    return interval ? [{ start: Math.max(opening, interval.startMinute), end: Math.min(closing, interval.endMinute) }] : [];
+  }).filter(row => row.end > row.start).sort((a,b) => a.start-b.start);
   const gaps = [];
   let cursor = opening;
   for (const row of intervals) {
