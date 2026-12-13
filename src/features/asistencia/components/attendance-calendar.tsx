@@ -2,9 +2,11 @@
 
 import { clockLabel, coverageMessage, shiftInterval, minutesLabel, weeklyHourBalance, type CoverageGap } from "@/features/asistencia/domain/schedule-time";
 import { packCalendarShifts } from "@/features/asistencia/domain/schedule-calendar";
+import { shiftColor, SHIFT_COLORS, type EmployeeColor } from "@/features/asistencia/domain/schedule-colors";
 
 type Shift = {
   employeeId: string;
+  employeeColor: EmployeeColor;
   name: string;
   kind: string;
   colorKind: string;
@@ -15,19 +17,13 @@ type Shift = {
   label: string;
 };
 type Day = { date: Date; gaps: CoverageGap[]; shifts: Shift[] };
-type Balance = { id: string; name: string; minutes: number; onLeave: boolean };
+type Balance = { id: string; name: string; minutes: number; onLeave: boolean; employeeColor: EmployeeColor };
 
 const OPEN = 420, CLOSE = 1440, SPAN = CLOSE - OPEN;
 const REQUIRED_OPEN = 540, REQUIRED_CLOSE = 1320;
 const HOUR_HEIGHT = 42;
 const HEIGHT = SPAN / 60 * HOUR_HEIGHT;
 const HOURS = Array.from({ length: SPAN / 60 + 1 }, (_, index) => OPEN + index * 60);
-const colors: Record<string, string> = {
-  A: "border-sky-200 bg-sky-100 text-sky-900",
-  C: "border-violet-200 bg-violet-100 text-violet-900",
-  AC: "border-amber-200 bg-amber-100 text-amber-900",
-  P: "border-indigo-200 bg-indigo-100 text-indigo-900",
-};
 const position = (minutes: number) => (minutes - OPEN) / SPAN * 100;
 const size = (minutes: number) => minutes / SPAN * 100;
 
@@ -80,6 +76,10 @@ export function AttendanceCalendar({ days, balances, disabled, canEdit, onEdit }
           <p className={"mt-1 text-xl font-bold tabular-nums " + (noOpening ? "text-rose-700" : "text-emerald-700")}>{noOpening} {noOpening === 1 ? "día" : "días"}</p>
         </div>
       </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-slate-200 px-3 py-2 text-xs">
+        <span className="text-[10px] font-semibold text-slate-500">Colaboradores:</span>
+        {balances.map(person => <span key={person.id} className="inline-flex max-w-full items-center gap-1.5 rounded-md px-2 py-1 text-[10px] font-semibold" style={{backgroundColor:person.employeeColor.fill,color:person.employeeColor.text}}><span className="size-2 shrink-0 rounded-full" style={{backgroundColor:person.employeeColor.accent}} /><span className="truncate">{person.name}</span></span>)}
+      </div>
       <div className="w-full min-w-0 max-w-full overflow-x-auto overscroll-x-contain" tabIndex={0} role="region" aria-label="Calendario semanal, desplaza horizontalmente para ver todos los días">
         <div className="grid" style={{ gridTemplateColumns: columns, minWidth }}>
           <div className="sticky left-0 z-20 border-b border-r border-slate-200 bg-slate-50 px-1 py-3 text-center text-[10px] font-medium text-slate-500">Hora</div>
@@ -111,8 +111,11 @@ export function AttendanceCalendar({ days, balances, disabled, canEdit, onEdit }
                   aria-label={shift.name + ", " + shift.start + " a " + shift.end + ", ver detalle del turno"}
                   title={shift.name + " · " + shift.start + "–" + shift.end + " · " + minutesLabel(shift.effectiveMinutes) + " efectivas" + (shift.breakMinutes ? " · Descanso " + minutesLabel(shift.breakMinutes) : "")}
                   onClick={() => onEdit(shift.employeeId, day.date)}
-                  className={"absolute z-[1] flex min-w-0 flex-col items-start overflow-hidden rounded-md border px-1.5 py-1 text-left text-[10px] leading-tight transition enabled:hover:brightness-95 focus-visible:z-20 focus-visible:outline-2 focus-visible:outline-indigo-600 disabled:cursor-default " + (colors[shift.colorKind] ?? colors.P)}
+                  className="absolute z-[1] flex min-w-0 flex-col items-start overflow-hidden rounded-md border border-l-[3px] px-1.5 py-1 text-left text-[10px] leading-tight transition enabled:hover:brightness-95 focus-visible:z-20 focus-visible:outline-2 focus-visible:outline-indigo-600 disabled:cursor-default"
                   style={{
+                    backgroundColor: shift.employeeColor.fill,
+                    borderColor: shift.employeeColor.accent,
+                    color: shift.employeeColor.text,
                     top: position(shift.startMinute) + "%",
                     height: size(shift.endMinute-shift.startMinute) + "%",
                     left: "calc(" + shift.lane / day.lanes * 100 + "% + 2px)",
@@ -120,6 +123,7 @@ export function AttendanceCalendar({ days, balances, disabled, canEdit, onEdit }
                   }}
                 >
                   <span className="w-full truncate text-[11px] font-semibold">{shift.name}</span>
+                  <span className="my-0.5 max-w-full truncate rounded px-1.5 py-0.5 text-[10px] font-bold" style={{backgroundColor:shiftColor(shift.colorKind).fill,color:shiftColor(shift.colorKind).color,boxShadow:"inset 0 0 0 1px "+shiftColor(shift.colorKind).color+"66"}}>{shift.colorKind}{shift.kind === "P" ? " · P" : ""}</span>
                   <span className="w-full truncate tabular-nums">{shift.start}–{shift.end}</span>
                   <span className="mt-1 w-full break-words font-semibold">{minutesLabel(shift.effectiveMinutes)}</span>
                   <span className="hidden w-full truncate opacity-80 sm:block">efectivas</span>
@@ -133,9 +137,9 @@ export function AttendanceCalendar({ days, balances, disabled, canEdit, onEdit }
           {week.map((day) => (
             <div key={"outside-" + day.date.toISOString()} className="flex min-w-0 flex-col gap-1 border-r border-t border-slate-200 bg-slate-50/40 p-1.5">
               {day.outside.length ? day.outside.map((shift) => (
-                <button key={shift.employeeId} type="button" disabled={disabled} onClick={() => onEdit(shift.employeeId, day.date)} title={shift.name + " · " + shift.label + " · Ver detalle"} className="rounded border border-slate-200 bg-white px-1.5 py-1 text-left text-[10px] text-slate-600 enabled:hover:border-indigo-300">
+                <button key={shift.employeeId} type="button" disabled={disabled} onClick={() => onEdit(shift.employeeId, day.date)} title={shift.name + " · " + shift.label + " · Ver detalle"} className="rounded border border-l-[3px] px-1.5 py-1 text-left text-[10px] enabled:hover:brightness-95" style={{backgroundColor:shift.employeeColor.fill,borderColor:shift.employeeColor.accent,color:shift.employeeColor.text}}>
                   <span className="block truncate font-semibold">{shift.name}</span>
-                  <span className="block truncate">{shift.start && shift.end ? shift.start + "–" + shift.end + " · Fuera de rango" : shift.label}</span>
+                  <span className="mt-0.5 inline-block max-w-full truncate rounded px-1 py-0.5 font-semibold" style={{backgroundColor:shiftColor(shift.colorKind).fill,color:shiftColor(shift.colorKind).color}}>{shift.start && shift.end ? shift.start + "–" + shift.end + " · Fuera de rango" : shift.label}</span>
                 </button>
               )) : <span className="text-center text-[10px] text-slate-400">—</span>}
             </div>
@@ -143,7 +147,9 @@ export function AttendanceCalendar({ days, balances, disabled, canEdit, onEdit }
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-slate-200 px-3 py-3 text-[11px] text-slate-500">
-        {[["Apertura","bg-sky-200"],["Cierre","bg-violet-200"],["AC","bg-amber-200"],["Sin cobertura","bg-rose-200"]].map(([label,color]) => <span key={label} className="inline-flex items-center gap-1.5"><span className={"size-2.5 rounded-sm " + color} />{label}</span>)}
+        <span className="font-semibold">Color de turno:</span>
+        {Object.entries(SHIFT_COLORS).map(([code,item]) => <span key={code} className="inline-flex items-center gap-1"><span className="rounded px-1 py-0.5 text-[10px] font-bold" style={{backgroundColor:item.fill,color:item.color}}>{code}</span>{item.label}</span>)}
+        <span className="inline-flex items-center gap-1.5"><span className="size-2.5 rounded-sm bg-rose-200" />Sin cobertura</span>
         <span className="ml-auto text-slate-500">{canEdit ? "Pulsa un turno para ver sus horas y editarlo." : "Pulsa un turno para ver sus horas."}</span>
         <p className="w-full text-[10px] text-slate-500">Vista extendida 07:00–00:00 (medianoche del día siguiente). La cobertura obligatoria se valida de 09:00 a 22:00; las franjas grises son adicionales. No se ubican las pausas dentro del turno.</p>
       </div>
@@ -154,8 +160,8 @@ export function AttendanceCalendar({ days, balances, disabled, canEdit, onEdit }
             const { extraMinutes, missingMinutes } = weeklyHourBalance(person.minutes, person.onLeave);
             const color = person.onLeave ? "bg-slate-300" : extraMinutes > 0 ? "bg-indigo-500" : missingMinutes > 0 ? "bg-amber-400" : "bg-emerald-500";
             return (
-              <div key={person.id} className="flex min-w-0 items-center gap-3 rounded-lg border border-slate-200 px-3 py-2">
-                <span className="min-w-0 flex-1 truncate text-xs font-medium text-slate-700" title={person.name}>{person.name}</span>
+              <div key={person.id} className="flex min-w-0 items-center gap-3 rounded-lg border border-l-[3px] border-slate-200 px-3 py-2" style={{backgroundColor:person.employeeColor.row,borderLeftColor:person.employeeColor.accent}}>
+                <span className="min-w-0 flex-1 truncate text-xs font-medium" style={{color:person.employeeColor.text}} title={person.name}>{person.name}</span>
                 <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-label={"Horas de " + person.name} aria-valuenow={Math.min(2880,person.minutes)} aria-valuemin={0} aria-valuemax={2880}>
                   <div className={"h-full rounded-full " + color} style={{ width: Math.min(100, person.minutes/2880*100) + "%" }} />
                 </div>

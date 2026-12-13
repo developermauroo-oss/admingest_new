@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { downloadWeeklySchedule } from "@/features/asistencia/domain/schedule-export";
 import { Modal } from "@/components/ui/modal";
 import { AttendanceCalendar } from "@/features/asistencia/components/attendance-calendar";
+import { assignEmployeeColors, DEFAULT_EMPLOYEE_COLOR, shiftColor, SHIFT_COLORS } from "@/features/asistencia/domain/schedule-colors";
 import { grossMinutes, defaultBreakMinutes, formatHours, coverageGaps, coverageMessage, minutesLabel, weeklyHourBalance } from "@/features/asistencia/domain/schedule-time";
 import { isUnconfirmedResponse, requestErrorMessage, waitForResponse } from "@/lib/request-feedback";
 import {
@@ -96,20 +97,6 @@ function viewType(entry: Entry): { code: Kind; note?: string } {
     ? { code: "A", note: "Apertura" }
     : { code: "C", note: "Cierre" };
 }
-function tone(kind: Kind) {
-  return (
-    {
-      A: "bg-sky-50/70 border-sky-100 text-sky-800",
-      C: "bg-violet-50/70 border-violet-100 text-violet-800",
-      AC: "bg-amber-50/70 border-amber-100 text-amber-800",
-      D: "bg-slate-50 border-slate-200 text-slate-500",
-      P: "bg-indigo-50/70 border-indigo-100 text-indigo-800",
-      VAC: "bg-teal-50/70 border-teal-100 text-teal-800",
-      LIC: "bg-slate-100 border-slate-200 text-slate-600",
-    } as Record<Kind, string>
-  )[kind];
-}
-
 export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
   const active = useMemo(
     () => employees.filter((employee) => employee.active),
@@ -161,6 +148,8 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
       storeId === "all" ||
       employee.stores.some((store) => store.id === storeId),
   );
+  const employeeColors = useMemo(() => assignEmployeeColors(active.map((employee) => employee.id)), [active]);
+  const employeeColor = (id: string) => employeeColors.get(id) ?? DEFAULT_EMPLOYEE_COLOR;
   const key = (id: string, day: Date) => `${id}:${dateValue(day)}`;
   const entry = (id: string, day: Date) => entries[key(id, day)] ?? presets.D;
   const acCount = (id: string) =>
@@ -582,6 +571,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
                   const item = entry(employee.id, day);
                   return {
                     employeeId: employee.id,
+                    employeeColor: employeeColor(employee.id),
                     name: employee.name,
                     kind: item.kind,
                     colorKind: viewType(item).code,
@@ -595,6 +585,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
               }))}
               balances={team.map((employee) => ({
                 id: employee.id,
+                employeeColor: employeeColor(employee.id),
                 name: employee.name,
                 minutes: totalMinutes(employee.id),
                 onLeave: onLeave(employee.id),
@@ -605,7 +596,17 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
             />
           )
         ) : (
-          <div className="w-full min-w-0 max-w-full overflow-x-auto overscroll-x-contain">
+          <div className="min-w-0 max-w-full">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-slate-200 px-3 py-2 text-[10px] text-slate-500">
+              <span className="font-semibold text-slate-700">Color de turno:</span>
+              {Object.entries(SHIFT_COLORS).map(([code, item]) => (
+                <span key={code} className="inline-flex items-center gap-1">
+                  <span className="rounded px-1.5 py-0.5 font-bold" style={{backgroundColor:item.fill,color:item.color}}>{code}</span>{item.label}
+                </span>
+              ))}
+              <span className="text-slate-400">El fondo de cada fila identifica al colaborador.</span>
+            </div>
+            <div className="w-full min-w-0 max-w-full overflow-x-auto overscroll-x-contain">
             <table className="w-full min-w-[1100px] text-left text-sm [&_td]:border-l [&_td]:border-slate-200 [&_th]:border-l [&_th]:border-slate-200 [&_td:first-child]:border-l-0 [&_th:first-child]:border-l-0">
               <thead className="border-b border-slate-300 bg-slate-50/80 text-slate-500">
                 <tr>
@@ -642,10 +643,11 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
                 {team.map((employee) => (
                   <tr
                     key={employee.id}
-                    className="transition hover:bg-slate-50/60"
+                    className="transition"
+                    style={{ backgroundColor: employeeColor(employee.id).row }}
                   >
-                    <td className="px-4 py-2.5">
-                      <p className="font-semibold text-slate-900">
+                    <td className="px-4 py-2.5" style={{ boxShadow: `inset 4px 0 ${employeeColor(employee.id).accent}`, backgroundColor: employeeColor(employee.id).fill }}>
+                      <p className="font-semibold" style={{ color: employeeColor(employee.id).text }}>
                         {employee.name}
                       </p>
                       <p className="text-xs text-slate-400">{employee.role}</p>
@@ -662,7 +664,8 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
                             className="px-1.5 py-2 text-center"
                           >
                             <div
-                              className={`mx-auto flex min-h-[3rem] w-full flex-col items-center justify-center rounded-md border px-1.5 py-1 ${tone(code)}`}
+                              className="mx-auto flex min-h-[3rem] w-full flex-col items-center justify-center rounded-md border px-1.5 py-1"
+                              style={{ backgroundColor: shiftColor(code).fill, color: shiftColor(code).color, borderColor: shiftColor(code).color + "55" }}
                             >
                               {off ? (
                                 <span className="text-xs font-medium">
@@ -681,6 +684,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
                                 </>
                               ) : (
                                 <>
+                                  <span className="text-[10px] font-bold leading-tight">{code}{current.kind === "P" ? " · P" : ""}</span>
                                   <span className="text-xs font-semibold leading-tight">
                                     {current.start}–{current.end}
                                   </span>
@@ -709,7 +713,8 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
                                   presets[kind as Exclude<Kind, "P">],
                                 );
                             }}
-                            className={`w-full rounded-md border px-1.5 py-1 text-xs font-medium disabled:opacity-60 ${tone(current.kind)}`}
+                            className="w-full rounded-md border px-1.5 py-1 text-xs font-medium disabled:opacity-60"
+                            style={{ backgroundColor: shiftColor(viewType(current).code).fill, color: shiftColor(viewType(current).code).color, borderColor: shiftColor(viewType(current).code).color + "55" }}
                           >
                             {Object.keys(labels).map((kind) => (
                               <option key={kind} value={kind}>
@@ -773,6 +778,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
                 ) : null}
               </tbody>
             </table>
+            </div>
           </div>
         )}
         {isEdit ? (
@@ -799,9 +805,9 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
         {calendarTarget && calendarEntry ? (
           <div className="min-w-0 space-y-4">
             <div className="min-w-0">
-              <p className="break-words text-base font-semibold text-slate-900">{calendarEmployee?.name}</p>
+              <p className="flex items-center gap-2 break-words text-base font-semibold" style={{color:employeeColor(calendarTarget.employeeId).text}}><span className="size-3 shrink-0 rounded-full" style={{backgroundColor:employeeColor(calendarTarget.employeeId).accent}} />{calendarEmployee?.name}</p>
               <p className="break-words text-xs text-slate-500">{calendarEmployee?.role}</p>
-              <span className={`mt-2 inline-flex max-w-full rounded-md border px-2 py-1 text-xs font-semibold ${tone(calendarEntry.kind)}`}>
+              <span className="mt-2 inline-flex max-w-full rounded-md border px-2 py-1 text-xs font-semibold" style={{backgroundColor:shiftColor(viewType(calendarEntry).code).fill,color:shiftColor(viewType(calendarEntry).code).color,borderColor:shiftColor(viewType(calendarEntry).code).color+"55"}}>
                 {calendarEntry.kind === "P" ? `Personalizado · ${viewType(calendarEntry).note ?? ""}` : labels[calendarEntry.kind]}
               </span>
             </div>
