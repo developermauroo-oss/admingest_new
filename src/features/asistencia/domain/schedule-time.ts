@@ -44,3 +44,12 @@ export function coverageMessage(gap: CoverageGap) {
   const label = gap.start === 540 && gap.end === 1320 ? "Sin turno" : gap.start === 540 ? "Sin apertura" : gap.end === 1320 ? "Sin cierre" : "Sin cobertura";
   return `${label}: ${clockLabel(gap.start)}–${clockLabel(gap.end)} (${minutesLabel(gap.end-gap.start)})`;
 }
+
+export function weeklyHourBalance(totalMinutes: number, onLeave = false) {
+  const targetMinutes=48*60;
+  return {
+    targetMinutes,
+    extraMinutes:onLeave?0:Math.max(0,totalMinutes-targetMinutes),
+    missingMinutes:onLeave?0:Math.max(0,targetMinutes-totalMinutes),
+  };
+}

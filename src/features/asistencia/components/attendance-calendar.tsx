@@ -1,6 +1,6 @@
 "use client";
 
-import { clockLabel, coverageMessage, grossMinutes, minutesLabel, type CoverageGap } from "@/features/asistencia/domain/schedule-time";
+import { clockLabel, coverageMessage, grossMinutes, minutesLabel, weeklyHourBalance, type CoverageGap } from "@/features/asistencia/domain/schedule-time";
 import { packCalendarShifts } from "@/features/asistencia/domain/schedule-calendar";
 
 type Shift = {
@@ -144,8 +144,8 @@ export function AttendanceCalendar({ days, balances, disabled, onEdit }: {
         <p className="mb-3 text-sm font-semibold text-slate-800">Balance semanal · meta 48 h</p>
         <div className="grid gap-2 lg:grid-cols-2">
           {balances.map((person) => {
-            const delta = person.minutes - 2880;
-            const color = person.onLeave ? "bg-slate-300" : delta > 0 ? "bg-rose-500" : delta < 0 ? "bg-amber-400" : "bg-emerald-500";
+            const { extraMinutes, missingMinutes } = weeklyHourBalance(person.minutes, person.onLeave);
+            const color = person.onLeave ? "bg-slate-300" : extraMinutes > 0 ? "bg-indigo-500" : missingMinutes > 0 ? "bg-amber-400" : "bg-emerald-500";
             return (
               <div key={person.id} className="flex min-w-0 items-center gap-3 rounded-lg border border-slate-200 px-3 py-2">
                 <span className="min-w-0 flex-1 truncate text-xs font-medium text-slate-700" title={person.name}>{person.name}</span>
@@ -154,7 +154,7 @@ export function AttendanceCalendar({ days, balances, disabled, onEdit }: {
                 </div>
                 <div className="w-28 shrink-0 text-right text-xs tabular-nums">
                   <p className="font-semibold text-slate-700">{minutesLabel(person.minutes)} / 48 h</p>
-                  <p className={"text-[10px] " + (person.onLeave ? "text-slate-500" : delta > 0 ? "text-rose-700" : delta < 0 ? "text-amber-700" : "text-emerald-700")}>{person.onLeave ? "Vacaciones / licencia" : delta > 0 ? "Exceso +" + minutesLabel(delta) : delta < 0 ? "Faltan " + minutesLabel(-delta) : "Correcto"}</p>
+                  <p className={"text-[10px] " + (person.onLeave ? "text-slate-500" : extraMinutes > 0 ? "text-indigo-700" : missingMinutes > 0 ? "text-amber-700" : "text-emerald-700")}>{person.onLeave ? "Vacaciones / licencia" : extraMinutes > 0 ? "Extras +" + minutesLabel(extraMinutes) : missingMinutes > 0 ? "Faltan " + minutesLabel(missingMinutes) : "Correcto"}</p>
                 </div>
               </div>
             );

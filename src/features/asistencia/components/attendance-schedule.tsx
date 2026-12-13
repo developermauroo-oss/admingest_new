@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
 import { Modal } from "@/components/ui/modal";
 import { AttendanceCalendar } from "@/features/asistencia/components/attendance-calendar";
-import { grossMinutes, defaultBreakMinutes, formatHours, coverageGaps, coverageMessage, minutesLabel } from "@/features/asistencia/domain/schedule-time";
+import { grossMinutes, defaultBreakMinutes, formatHours, coverageGaps, coverageMessage, minutesLabel, weeklyHourBalance } from "@/features/asistencia/domain/schedule-time";
 import { isUnconfirmedResponse, requestErrorMessage, waitForResponse } from "@/lib/request-feedback";
 import {
   loadWeeklySchedule,
@@ -194,6 +194,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
   const totalHours = (id: string) => formatHours(totalMinutes(id));
   const targetStoreHours = hasCapa ? 46 : 48;
   const difference = (id: string) => totalMinutes(id) - 48 * 60;
+  const hourBalance = (id: string) => weeklyHourBalance(totalMinutes(id), onLeave(id));
   const coverage = days.map((day) => storeId === "all" ? [] : coverageGaps(team.map((employee) => entry(employee.id, day))));
   const onLeave = (id: string) =>
     days.every((day) => ["VAC", "LIC"].includes(entry(id, day).kind));
@@ -317,13 +318,13 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
     const invalid = team.find(
       (employee) =>
         !onLeave(employee.id) &&
-        (difference(employee.id) !== 0 ||
+        (hourBalance(employee.id).missingMinutes > 0 ||
           acCount(employee.id) > 1 ||
           restCount(employee.id) > 1),
     );
     if (invalid) {
-      const delta = difference(invalid.id);
-      setNotice(`${invalid.name}: ${delta > 0 ? `excede ${minutesLabel(delta)} de las 48 h semanales.` : delta < 0 ? `le faltan ${minutesLabel(-delta)} para las 48 h semanales.` : "no cumple el límite de turnos AC o días de descanso."}`);
+      const { missingMinutes } = hourBalance(invalid.id);
+      setNotice(`${invalid.name}: ${missingMinutes > 0 ? `le faltan ${minutesLabel(missingMinutes)} para las 48 h semanales.` : "no cumple el límite de turnos AC o días de descanso."}`);
       return;
     }
     const gapDay = coverage.findIndex((gaps) => gaps.length > 0);
@@ -392,6 +393,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
       "Horas tienda": storeHours(employee.id),
       CAPA: hasCapa ? 2 : 0,
       Total: totalHours(employee.id),
+      "Horas extras": formatHours(hourBalance(employee.id).extraMinutes),
     }));
     const sheet = XLSX.utils.json_to_sheet(rows);
     const book = XLSX.utils.book_new();
@@ -734,12 +736,12 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
                       {hasCapa ? 2 : 0}
                     </td>
                     <td
-                      className={`px-1 py-2 text-center text-base font-bold ${difference(employee.id) === 0 ? "text-emerald-700" : !onLeave(employee.id) && difference(employee.id) > 0 ? "text-rose-700" : "text-slate-800"}`}
+                      className={`px-1 py-2 text-center text-base font-bold ${difference(employee.id) === 0 ? "text-emerald-700" : !onLeave(employee.id) && difference(employee.id) > 0 ? "text-indigo-700" : "text-slate-800"}`}
                     >
                       {totalHours(employee.id)}
                       {!onLeave(employee.id) && difference(employee.id) !== 0 ? (
-                        <span className={`block whitespace-nowrap text-[10px] font-semibold ${difference(employee.id) > 0 ? "text-rose-700" : "text-amber-700"}`}>
-                          {difference(employee.id) > 0 ? `Exceso ${minutesLabel(difference(employee.id))}` : `Faltan ${minutesLabel(-difference(employee.id))}`}
+                        <span className={`block whitespace-nowrap text-[10px] font-semibold ${difference(employee.id) > 0 ? "text-indigo-700" : "text-amber-700"}`}>
+                          {difference(employee.id) > 0 ? `Extras +${minutesLabel(hourBalance(employee.id).extraMinutes)}` : `Faltan ${minutesLabel(-difference(employee.id))}`}
                         </span>
                       ) : null}
                     </td>
@@ -763,7 +765,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
           <div className="border-t border-slate-200 bg-slate-50/50 px-4 py-2 text-[11px] text-slate-500">
             A 7 h · C 7 h · AC 11 h (máx. 1) · Descanso máx. 1 · Meta{" "}
             {targetStoreHours} h tienda{hasCapa ? " + 2 h CAPA" : ""} ·
-            Personalizado: descanso configurable · Cobertura continua 09:00–22:00
+            Personalizado: descanso configurable · Cobertura continua 09:00–22:00 · Las horas sobre 48 h se consideran extras
           </div>
         ) : mode === "view" ? (
           <div className="border-t border-slate-200 bg-slate-50/50 px-4 py-2 text-[11px] text-slate-500">

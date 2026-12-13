@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { grossMinutes, defaultBreakMinutes, storedBreakMinutes, formatHours, coverageGaps, coverageMessage, minutesLabel } from "@/features/asistencia/domain/schedule-time";
+import { grossMinutes, defaultBreakMinutes, storedBreakMinutes, formatHours, coverageGaps, coverageMessage, minutesLabel, weeklyHourBalance } from "@/features/asistencia/domain/schedule-time";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 
@@ -54,8 +54,8 @@ export async function saveWeeklySchedule(input: unknown) {
    const rest=rows.filter(row=>row.kind==="D").length, ac=rows.filter(row=>row.kind==="AC").length;
    const totalMinutes=rows.reduce((sum,row)=>sum+Math.round(row.hours*60),0)+(parsed.data.hasCapa?120:0);
    if (onLeave) continue;
-   const delta = totalMinutes - 48*60;
-   if (delta !== 0) return {ok:false,message:`El horario de ${personId} ${delta>0?`excede ${minutesLabel(delta)}`:`tiene un déficit de ${minutesLabel(-delta)}`} respecto a las 48 h semanales.`};
+   const { missingMinutes } = weeklyHourBalance(totalMinutes);
+   if (missingMinutes > 0) return {ok:false,message:`El horario de ${personId} tiene un déficit de ${minutesLabel(missingMinutes)} respecto a las 48 h semanales.`};
    if (rest>1 || ac>1) return {ok:false,message:`El horario de ${personId} no cumple los límites semanales de descanso o turno AC.`};
  }
  const { data: schedule, error } = await admin.from("horarios_semanales").upsert({tienda_id:parsed.data.storeId,semana_inicio:parsed.data.weekStart,tiene_capa:parsed.data.hasCapa,created_by:userId,updated_at:new Date().toISOString()},{onConflict:"tienda_id,semana_inicio"}).select("id").single();
