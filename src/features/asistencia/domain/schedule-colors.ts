@@ -124,6 +124,7 @@ export const SHIFT_COLORS: Record<string, { label: string; color: string; fill: 
     "color": "#115E59",
     "fill": "#CCFBF1"
   },
+  "F": { "label": "Feriado", "color": "#9A3412", "fill": "#FFEDD5" },
   "LIC": {
     "label": "Licencia",
     "color": "#475569",

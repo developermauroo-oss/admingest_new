@@ -22,7 +22,8 @@ export function formatHours(minutes: number): number {
 
 export type CoverageGap = { start: number; end: number };
 export type CoverageEntry = { kind: string; start?: string | null; end?: string | null };
-export function coverageGaps(entries: CoverageEntry[]): CoverageGap[] {
+export function coverageGaps(entries: CoverageEntry[], closed = false): CoverageGap[] {
+  if (closed) return [];
   const opening = 9 * 60, closing = 22 * 60;
   const intervals = entries.flatMap(row => {
     if (!["A","C","AC","P"].includes(row.kind)) return [];
@@ -58,3 +59,6 @@ export function weeklyHourBalance(totalMinutes: number, onLeave = false) {
     missingMinutes:onLeave?0:Math.max(0,targetMinutes-totalMinutes),
   };
 }
+
+export function isWorkShift(kind: string) { return ["A","C","AC","P"].includes(kind); }
+export function missingWeeklyRest(kinds: string[]) { return kinds.some(isWorkShift) && !kinds.includes("D"); }

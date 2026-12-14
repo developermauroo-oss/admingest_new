@@ -2,7 +2,7 @@ import * as XLSX from "xlsx";
 
 type Shift = { kind: string; start?: string; end?: string; minutes: number };
 type Person = { name: string; document: string; role: string; shifts: Shift[]; capaMinutes: number; totalMinutes: number; extraMinutes: number; missingMinutes: number };
-export type ScheduleExport = { storeName: string; storeCode: string; dates: string[]; employees: Person[] };
+export type ScheduleExport = { storeName: string; storeCode: string; dates: string[]; holidays?: string[]; employees: Person[] };
 
 export function weekNumber(date: string) {
   const day = new Date(date + "T00:00:00Z");
@@ -16,7 +16,7 @@ export function displayClock(value: string) {
 }
 function displayShift(shift: Shift) {
   if (shift.start && shift.end && ["A","C","AC","P"].includes(shift.kind)) return displayClock(shift.start) + " - " + displayClock(shift.end);
-  return shift.kind;
+  return shift.kind === "F" ? "FERIADO" : shift.kind;
 }
 const hours = (minutes: number) => Number((minutes/60).toFixed(2));
 const isSupervisor = (person: Person) => /supervisor/i.test(person.role);
@@ -69,12 +69,12 @@ export function buildScheduleWorkbook(data: ScheduleExport) {
     merges.push({s:{r:first,c:3},e:{r:first,c:9}});
     merges.push({s:{r:first,c:10},e:{r:first+2,c:10}});
     put([data.storeName.toUpperCase()+" ("+people.length+")","","","L","M","M","J","V","S","D",""],[3,0,0,2,2,2,2,2,2,2,1]);
-    put([data.storeCode.toUpperCase(),"DNI / CE","CARGO",...data.dates.map(date=>date.split("-").reverse().join("/")),""],[3,3,3,2,2,2,2,2,2,2,1]);
+    put([data.storeCode.toUpperCase(),"DNI / CE","CARGO",...data.dates.map(date=>date.split("-").reverse().join("/") + (data.holidays?.includes(date) ? " · F" : "")),""],[3,3,3,2,2,2,2,2,2,2,1]);
     for(const person of people) {
       const supervisor = isSupervisor(person);
       put([person.name.toUpperCase(),person.document,person.role.toUpperCase(),...person.shifts.map(shift=>kind==="time"?displayShift(shift):shift.kind),hours(person.shifts.reduce((sum,shift)=>sum+shift.minutes,0))],[
         ...Array(3).fill(supervisor?6:4),
-        ...person.shifts.map(shift=>["D","VAC","LIC"].includes(shift.kind)?(supervisor?9:8):(supervisor?7:5)),
+        ...person.shifts.map(shift=>["D","VAC","LIC","F"].includes(shift.kind)?(supervisor?9:8):(supervisor?7:5)),
         5
       ]);
     }

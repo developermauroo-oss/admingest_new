@@ -5,7 +5,7 @@ import { downloadWeeklySchedule } from "@/features/asistencia/domain/schedule-ex
 import { Modal } from "@/components/ui/modal";
 import { AttendanceCalendar } from "@/features/asistencia/components/attendance-calendar";
 import { assignEmployeeColors, DEFAULT_EMPLOYEE_COLOR, shiftColor, SHIFT_COLORS } from "@/features/asistencia/domain/schedule-colors";
-import { grossMinutes, defaultBreakMinutes, formatHours, coverageGaps, coverageMessage, minutesLabel, weeklyHourBalance } from "@/features/asistencia/domain/schedule-time";
+import { grossMinutes, defaultBreakMinutes, formatHours, coverageGaps, coverageMessage, minutesLabel, weeklyHourBalance, isWorkShift, missingWeeklyRest } from "@/features/asistencia/domain/schedule-time";
 import { isUnconfirmedResponse, requestErrorMessage, waitForResponse } from "@/lib/request-feedback";
 import {
   loadWeeklySchedule,
@@ -22,7 +22,7 @@ type Employee = {
   canSell: boolean;
   active: boolean;
 };
-type Kind = "A" | "C" | "AC" | "D" | "P" | "VAC" | "LIC";
+type Kind = "A" | "C" | "AC" | "D" | "P" | "VAC" | "LIC" | "F";
 type Entry = { kind: Kind; start?: string; end?: string; hasBreak?: boolean; breakMinutes?: number };
 type CustomTarget = { employeeId: string; day: Date } | null;
 type Mode = "loading" | "view" | "edit" | "error";
@@ -36,6 +36,7 @@ const presets: Record<Exclude<Kind, "P">, Entry> = {
   D: { kind: "D" },
   VAC: { kind: "VAC" },
   LIC: { kind: "LIC" },
+  F: { kind: "F" },
 };
 const labels: Record<Kind, string> = {
   A: "A · 09:00–17:00",
@@ -45,11 +46,13 @@ const labels: Record<Kind, string> = {
   P: "Personalizado",
   VAC: "Vacaciones",
   LIC: "Licencia",
+  F: "Feriado",
 };
 const offLabels: Partial<Record<Kind, string>> = {
   D: "Descanso",
   VAC: "Vacaciones",
   LIC: "Licencia",
+  F: "Feriado",
 };
 
 const fieldClass =
@@ -83,7 +86,7 @@ function pauseMinutes(entry: Entry) {
     : defaultBreakMinutes(grossMinutes(entry.start, entry.end));
 }
 function durationMinutes(entry: Entry) {
-  if (["D", "VAC", "LIC"].includes(entry.kind)) return 0;
+  if (["D", "VAC", "LIC", "F"].includes(entry.kind)) return 0;
   return Math.max(0, grossMinutes(entry.start, entry.end) - pauseMinutes(entry));
 }
 function duration(entry: Entry) {
@@ -120,6 +123,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
     return dateValue(next);
   });
   const [hasCapa, setHasCapa] = useState(false);
+  const [holidays, setHolidays] = useState<string[]>([]);
   const [entries, setEntries] = useState<Record<string, Entry>>({});
   const [mode, setMode] = useState<Mode>(stores[0] ? "loading" : "edit");
   const [hasSaved, setHasSaved] = useState(false);
@@ -151,13 +155,42 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
   const employeeColors = useMemo(() => assignEmployeeColors(active.map((employee) => employee.id)), [active]);
   const employeeColor = (id: string) => employeeColors.get(id) ?? DEFAULT_EMPLOYEE_COLOR;
   const key = (id: string, day: Date) => `${id}:${dateValue(day)}`;
-  const entry = (id: string, day: Date) => entries[key(id, day)] ?? presets.D;
+  const isHoliday = (day: Date) => holidays.includes(dateValue(day));
+  const entry = (id: string, day: Date) => entries[key(id, day)] ?? (isHoliday(day) ? presets.F : presets.D);
   const acCount = (id: string) =>
     days.filter((day) => entry(id, day).kind === "AC").length;
   const restCount = (id: string) =>
     days.filter((day) => entry(id, day).kind === "D").length;
+  const toggleHoliday = (day: Date, closed: boolean) => {
+    if (!canEdit || storeId === "all") return;
+    const date = dateValue(day);
+    setHolidays(current => closed ? [...new Set([...current, date])] : current.filter(value => value !== date));
+    setEntries(current => {
+      const result = { ...current };
+      for (const employee of team) {
+        const cell = key(employee.id, day);
+        const existing = current[cell];
+        if (closed) {
+          if (!existing || isWorkShift(existing.kind)) result[cell] = presets.F;
+        } else if (existing?.kind === "F") result[cell] = presets.D;
+      }
+      return result;
+    });
+    setNotice("");
+  };
+  const allowedKind = (kind: Kind, day: Date) => !isHoliday(day) || !isWorkShift(kind);
   const update = (id: string, day: Date, next: Entry) => {
     if (!canEdit) return false;
+    if (next.kind === "F" && !isHoliday(day)) {
+      if (storeId === "all") { setNotice("Selecciona una tienda."); return false; }
+      toggleHoliday(day, true);
+      setEntries(current => ({...current, [key(id, day)]: presets.F}));
+      return true;
+    }
+    if (!allowedKind(next.kind, day)) {
+      const message = "Desmarca el feriado antes de asignar turnos.";
+      setNotice(message); setCalendarError(message); return false;
+    }
     if (
       next.kind === "AC" &&
       entry(id, day).kind !== "AC" &&
@@ -188,7 +221,8 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
   const targetStoreHours = hasCapa ? 46 : 48;
   const difference = (id: string) => totalMinutes(id) - 48 * 60;
   const hourBalance = (id: string) => weeklyHourBalance(totalMinutes(id), onLeave(id));
-  const coverage = days.map((day) => storeId === "all" ? [] : coverageGaps(team.map((employee) => entry(employee.id, day))));
+  const coverage = days.map((day) => storeId === "all" ? [] : coverageGaps(team.map((employee) => entry(employee.id, day)), isHoliday(day)));
+  const noRest = (id: string) => missingWeeklyRest(days.map(day => entry(id, day).kind));
   const onLeave = (id: string) =>
     days.every((day) => ["VAC", "LIC"].includes(entry(id, day).kind));
 
@@ -200,12 +234,14 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
     }
     if (!result.schedule) {
       setEntries({});
+      setHolidays([]);
       setHasCapa(false);
       setHasSaved(false);
       setMode("edit");
       return;
     }
     setHasCapa(result.schedule.hasCapa);
+    setHolidays(result.schedule.holidays ?? []);
     setEntries(
       Object.fromEntries(
         result.schedule.entries.map((item) => [
@@ -230,6 +266,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
     setNotice("");
     if (!nextStore || nextStore === "all") {
       setEntries({});
+      setHolidays([]);
       setHasCapa(false);
       setHasSaved(false);
       setMode("edit");
@@ -262,7 +299,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
   }, [storeId, weekStart, loadAttempt]);
 
   const openCustom = (employeeId: string, day: Date) => {
-    if (!canEdit) return;
+    if (!canEdit || isHoliday(day)) return;
     const current = entry(employeeId, day);
     setCustom(
       current.kind === "P"
@@ -292,6 +329,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
   const applyCalendarShift = () => {
     if (!calendarTarget || !canEdit || !calendarEditing) return;
     const { employeeId, day } = calendarTarget;
+    if (!allowedKind(calendarKind, day)) { setCalendarError("Desmarca el feriado antes de asignar turnos."); return; }
     if (calendarKind === "P") {
       const current = entry(employeeId, day);
       setCustom(current.start && current.end
@@ -313,13 +351,13 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
     const invalid = team.find(
       (employee) =>
         !onLeave(employee.id) &&
-        (hourBalance(employee.id).missingMinutes > 0 ||
+        ((holidays.length === 0 && hourBalance(employee.id).missingMinutes > 0) ||
           acCount(employee.id) > 1 ||
           restCount(employee.id) > 1),
     );
     if (invalid) {
       const { missingMinutes } = hourBalance(invalid.id);
-      setNotice(`${invalid.name}: ${missingMinutes > 0 ? `le faltan ${minutesLabel(missingMinutes)} para las 48 h semanales.` : "no cumple el límite de turnos AC o días de descanso."}`);
+      setNotice(`${invalid.name}: ${holidays.length === 0 && missingMinutes > 0 ? `le faltan ${minutesLabel(missingMinutes)} para las 48 h semanales.` : "no cumple el límite de turnos AC o días de descanso."}`);
       return;
     }
     const gapDay = coverage.findIndex((gaps) => gaps.length > 0);
@@ -333,6 +371,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
         storeId,
         weekStart: dateValue(days[0]),
         hasCapa,
+        holidays,
         entries: team.flatMap((employee) =>
           days.map((day) => {
             const item = entry(employee.id, day);
@@ -382,6 +421,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
         storeName: store.nombre,
         storeCode: store.codigo ?? "",
         dates: days.map(dateValue),
+        holidays,
         employees: team.map((employee) => ({
           name: employee.exportName,
           document: employee.document ?? "",
@@ -567,6 +607,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
               days={days.map((day, index) => ({
                 date: day,
                 gaps: coverage[index],
+                closed: isHoliday(day),
                 shifts: team.map((employee) => {
                   const item = entry(employee.id, day);
                   return {
@@ -589,10 +630,12 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
                 name: employee.name,
                 minutes: totalMinutes(employee.id),
                 onLeave: onLeave(employee.id),
+                noRest: noRest(employee.id),
               }))}
               disabled={saving}
               canEdit={canEdit}
               onEdit={openCalendarShift}
+              onToggleHoliday={toggleHoliday}
             />
           )
         ) : (
@@ -627,6 +670,8 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
                           month: "2-digit",
                         })}
                       </span>
+                      {isHoliday(day) ? <span className="mt-1 block text-[10px] font-bold text-orange-800">Feriado · Cerrado</span> : null}
+                      {canEdit && storeId !== "all" ? <button type="button" onClick={() => toggleHoliday(day, !isHoliday(day))} className="mt-1 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[10px] text-slate-600">{isHoliday(day) ? "Reabrir día" : "Marcar feriado"}</button> : null}
                       {coverage[index].map((gap) => (
                         <span key={`${gap.start}-${gap.end}`} className="mt-1 block text-[10px] font-medium leading-tight text-rose-700">
                           {coverageMessage(gap)}
@@ -651,6 +696,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
                         {employee.name}
                       </p>
                       <p className="text-xs text-slate-400">{employee.role}</p>
+                      {noRest(employee.id) ? <p className="mt-1 text-[10px] font-semibold text-amber-800">Sin descanso semanal</p> : null}
                     </td>
                     {days.map((day) => {
                       const current = entry(employee.id, day);
@@ -717,7 +763,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
                             style={{ backgroundColor: shiftColor(viewType(current).code).fill, color: shiftColor(viewType(current).code).color, borderColor: shiftColor(viewType(current).code).color + "55" }}
                           >
                             {Object.keys(labels).map((kind) => (
-                              <option key={kind} value={kind}>
+                              <option key={kind} value={kind} disabled={!allowedKind(kind as Kind, day)}>
                                 {labels[kind as Kind]}
                               </option>
                             ))}
@@ -785,7 +831,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
           <div className="border-t border-slate-200 bg-slate-50/50 px-4 py-2 text-[11px] text-slate-500">
             A 7 h · C 7 h · AC 11 h (máx. 1) · Descanso máx. 1 · Meta{" "}
             {targetStoreHours} h tienda{hasCapa ? " + 2 h CAPA" : ""} ·
-            Personalizado: descanso configurable · Cobertura continua 09:00–22:00 · Las horas sobre 48 h se consideran extras
+            Personalizado: descanso configurable · Cobertura continua 09:00–22:00 salvo feriados · Las horas sobre 48 h se consideran extras. {holidays.length ? "Semana con feriado: el faltante se informa sin bloquear el guardado." : ""}
           </div>
         ) : mode === "view" ? (
           <div className="border-t border-slate-200 bg-slate-50/50 px-4 py-2 text-[11px] text-slate-500">
@@ -812,6 +858,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
                 {calendarEntry.kind === "P" ? `Personalizado · ${viewType(calendarEntry).note ?? ""}` : labels[calendarEntry.kind]}
               </span>
             </div>
+            {isHoliday(calendarTarget.day) ? <p className="rounded-lg bg-orange-50 p-2 text-xs font-semibold text-orange-800">Tienda cerrada por feriado. El descanso personal se asigna por separado.</p> : null}
             {calendarEntry.start && calendarEntry.end ? (
               <>
                 <div className="grid min-w-0 grid-cols-2 divide-x divide-slate-200 overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
@@ -842,7 +889,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
                   onChange={(event) => { setCalendarKind(event.target.value as Kind); setCalendarError(""); }}
                   className={`${fieldClass} mt-1.5 w-full min-w-0`}
                 >
-                  {Object.entries(labels).map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
+                  {Object.entries(labels).map(([kind, label]) => <option key={kind} value={kind} disabled={!allowedKind(kind as Kind, calendarTarget.day)}>{label}</option>)}
                 </select>
               </label>
             ) : null}

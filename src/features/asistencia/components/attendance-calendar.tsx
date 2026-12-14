@@ -16,8 +16,8 @@ type Shift = {
   effectiveMinutes: number;
   label: string;
 };
-type Day = { date: Date; gaps: CoverageGap[]; shifts: Shift[] };
-type Balance = { id: string; name: string; minutes: number; onLeave: boolean; employeeColor: EmployeeColor };
+type Day = { date: Date; closed: boolean; gaps: CoverageGap[]; shifts: Shift[] };
+type Balance = { id: string; name: string; minutes: number; onLeave: boolean; noRest: boolean; employeeColor: EmployeeColor };
 
 const OPEN = 420, CLOSE = 1440, SPAN = CLOSE - OPEN;
 const REQUIRED_OPEN = 540, REQUIRED_CLOSE = 1320;
@@ -45,27 +45,31 @@ function gapMinutes(gaps: CoverageGap[]) {
   return gaps.reduce((sum, gap) => sum + gap.end - gap.start, 0);
 }
 
-export function AttendanceCalendar({ days, balances, disabled, canEdit, onEdit }: {
+export function AttendanceCalendar({ days, balances, disabled, canEdit, onEdit, onToggleHoliday }: {
   days: Day[];
   balances: Balance[];
   disabled: boolean;
   canEdit: boolean;
   onEdit: (employeeId: string, day: Date) => void;
+  onToggleHoliday: (day: Date, closed: boolean) => void;
 }) {
   const week = days.map(prepareDay);
-  const covered = week.filter((day) => !day.gaps.length).length;
+  const openDays = week.filter(day => !day.closed);
+  const covered = openDays.filter((day) => !day.gaps.length).length;
   const missing = week.reduce((sum, day) => sum + gapMinutes(day.gaps), 0);
   const noOpening = week.filter((day) => day.gaps.some((gap) => gap.start === REQUIRED_OPEN)).length;
   const widths = week.map((day) => Math.max(140, day.lanes * 92 + 8));
   const columns = "58px " + widths.map((width) => "minmax(" + width + "px, 1fr)").join(" ");
-  const minWidth = 58 + widths.reduce((sum, width) => sum + width, 0);
+  const DAY_GAP = 8;
+  const minWidth = 58 + widths.reduce((sum, width) => sum + width, 0) + DAY_GAP * week.length;
 
   return (
     <div className="w-full min-w-0 max-w-full">
       <div className="grid grid-cols-3 divide-x divide-slate-200 border-b border-slate-200 bg-slate-50/50">
         <div className="px-3 py-3 sm:px-5">
           <p className="text-xs text-slate-500">Días cubiertos</p>
-          <p className="mt-1 text-xl font-bold tabular-nums text-emerald-700">{covered}/{days.length}</p>
+          {week.length !== openDays.length ? <p className="text-[10px] text-orange-800">{week.length-openDays.length} feriado(s)</p> : null}
+          <p className="mt-1 text-xl font-bold tabular-nums text-emerald-700">{covered}/{openDays.length}</p>
         </div>
         <div className="px-3 py-3 sm:px-5">
           <p className="text-xs text-slate-500">Sin cobertura</p>
@@ -81,12 +85,13 @@ export function AttendanceCalendar({ days, balances, disabled, canEdit, onEdit }
         {balances.map(person => <span key={person.id} className="inline-flex max-w-full items-center gap-1.5 rounded-md px-2 py-1 text-[10px] font-semibold" style={{backgroundColor:person.employeeColor.fill,color:person.employeeColor.text}}><span className="size-2 shrink-0 rounded-full" style={{backgroundColor:person.employeeColor.accent}} /><span className="truncate">{person.name}</span></span>)}
       </div>
       <div className="w-full min-w-0 max-w-full overflow-x-auto overscroll-x-contain" tabIndex={0} role="region" aria-label="Calendario semanal, desplaza horizontalmente para ver todos los días">
-        <div className="grid" style={{ gridTemplateColumns: columns, minWidth }}>
+        <div className="grid bg-slate-200/70" style={{ gridTemplateColumns: columns, columnGap: DAY_GAP, minWidth }}>
           <div className="sticky left-0 z-20 border-b border-r border-slate-200 bg-slate-50 px-1 py-3 text-center text-[10px] font-medium text-slate-500">Hora</div>
           {week.map((day) => (
-            <div key={"header-" + day.date.toISOString()} className={"min-w-0 border-b border-r border-slate-200 px-2 py-2 text-center " + (day.gaps.length ? "bg-rose-50/70" : "bg-slate-50")}>
+            <div key={"header-" + day.date.toISOString()} className={"min-w-0 border-b border-r border-slate-200 px-2 py-2 text-center " + (day.closed ? "bg-orange-50" : day.gaps.length ? "bg-rose-50/70" : "bg-slate-50")}>
               <p className="text-xs font-semibold capitalize text-slate-700">{day.date.toLocaleDateString("es-PE", { weekday: "short", day: "2-digit", month: "2-digit" })}</p>
-              <p className={"mt-1 text-[10px] font-semibold " + (day.gaps.length ? "text-rose-700" : "text-emerald-700")}>{day.gaps.length ? "Faltan " + minutesLabel(gapMinutes(day.gaps)) : "Cobertura OK"}</p>
+              <p className={"mt-1 text-[10px] font-semibold " + (day.closed ? "text-orange-800" : day.gaps.length ? "text-rose-700" : "text-emerald-700")}>{day.closed ? "Feriado · Cerrado" : day.gaps.length ? "Faltan " + minutesLabel(gapMinutes(day.gaps)) : "Cobertura OK"}</p>
+              {canEdit ? <button type="button" onClick={() => onToggleHoliday(day.date, !day.closed)} className="mt-1 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[10px] text-slate-600">{day.closed ? "Reabrir día" : "Marcar feriado"}</button> : null}
               {day.gaps.map((gap) => <p key={gap.start} className="text-[10px] leading-tight text-rose-700">{coverageMessage(gap)}</p>)}
             </div>
           ))}
@@ -94,7 +99,8 @@ export function AttendanceCalendar({ days, balances, disabled, canEdit, onEdit }
             {HOURS.map((hour) => <span key={hour} className="absolute right-2 -translate-y-1/2 text-[10px] tabular-nums text-slate-500" style={{ top: position(hour) + "%", transform: hour === OPEN ? "none" : hour === CLOSE ? "translateY(-100%)" : undefined }}>{hour === CLOSE ? "00:00" : clockLabel(hour)}</span>)}
           </div>
           {week.map((day) => (
-            <div key={"timeline-" + day.date.toISOString()} className="relative border-r border-slate-200 bg-white" style={{ height: HEIGHT }}>
+            <div key={"timeline-" + day.date.toISOString()} className="relative border-x border-slate-200 bg-white" style={{ height: HEIGHT }}>
+              {day.closed ? <div className="absolute inset-0 z-[2] flex items-center justify-center bg-orange-50/95 p-2 text-center text-xs font-semibold text-orange-800">Feriado · Tienda cerrada</div> : null}
               <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bg-slate-50" style={{ top: 0, height: size(REQUIRED_OPEN-OPEN) + "%" }} />
               <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bg-slate-50" style={{ top: position(REQUIRED_CLOSE) + "%", height: size(CLOSE-REQUIRED_CLOSE) + "%" }} />
               {HOURS.slice(0,-1).map((hour) => <div key={hour} className="pointer-events-none absolute inset-x-0 border-t border-dashed border-slate-200" style={{ top: position(hour) + "%" }} />)}
@@ -135,7 +141,7 @@ export function AttendanceCalendar({ days, balances, disabled, canEdit, onEdit }
           ))}
           <div className="sticky left-0 z-20 border-r border-t border-slate-200 bg-slate-50 px-1 py-2 text-center text-[10px] font-medium text-slate-500">Otros</div>
           {week.map((day) => (
-            <div key={"outside-" + day.date.toISOString()} className="flex min-w-0 flex-col gap-1 border-r border-t border-slate-200 bg-slate-50/40 p-1.5">
+            <div key={"outside-" + day.date.toISOString()} className="flex min-w-0 flex-col gap-1 border-x border-t border-slate-200 bg-slate-50 p-1.5">
               {day.outside.length ? day.outside.map((shift) => (
                 <button key={shift.employeeId} type="button" disabled={disabled} onClick={() => onEdit(shift.employeeId, day.date)} title={shift.name + " · " + shift.label + " · Ver detalle"} className="rounded border border-l-[3px] px-1.5 py-1 text-left text-[10px] enabled:hover:brightness-95" style={{backgroundColor:shift.employeeColor.fill,borderColor:shift.employeeColor.accent,color:shift.employeeColor.text}}>
                   <span className="block truncate font-semibold">{shift.name}</span>
@@ -161,7 +167,7 @@ export function AttendanceCalendar({ days, balances, disabled, canEdit, onEdit }
             const color = person.onLeave ? "bg-slate-300" : extraMinutes > 0 ? "bg-indigo-500" : missingMinutes > 0 ? "bg-amber-400" : "bg-emerald-500";
             return (
               <div key={person.id} className="flex min-w-0 items-center gap-3 rounded-lg border border-l-[3px] border-slate-200 px-3 py-2" style={{backgroundColor:person.employeeColor.row,borderLeftColor:person.employeeColor.accent}}>
-                <span className="min-w-0 flex-1 truncate text-xs font-medium" style={{color:person.employeeColor.text}} title={person.name}>{person.name}</span>
+                <div className="min-w-0 flex-1"><span className="block truncate text-xs font-medium" style={{color:person.employeeColor.text}} title={person.name}>{person.name}</span>{person.noRest ? <p className="text-[10px] font-semibold text-amber-800">Sin descanso semanal</p> : null}</div>
                 <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-label={"Horas de " + person.name} aria-valuenow={Math.min(2880,person.minutes)} aria-valuemin={0} aria-valuemax={2880}>
                   <div className={"h-full rounded-full " + color} style={{ width: Math.min(100, person.minutes/2880*100) + "%" }} />
                 </div>
