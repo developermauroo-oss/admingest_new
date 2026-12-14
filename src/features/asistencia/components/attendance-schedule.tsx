@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { downloadWeeklySchedule } from "@/features/asistencia/domain/schedule-export";
 import { Modal } from "@/components/ui/modal";
+import { clonePreviousSchedule, shiftScheduleDate } from "@/features/asistencia/domain/schedule-clone";
 import { AttendanceCalendar } from "@/features/asistencia/components/attendance-calendar";
 import { assignEmployeeColors, DEFAULT_EMPLOYEE_COLOR, shiftColor, SHIFT_COLORS } from "@/features/asistencia/domain/schedule-colors";
 import { grossMinutes, defaultBreakMinutes, formatHours, coverageGaps, coverageMessage, minutesLabel, weeklyHourBalance, isWorkShift, missingWeeklyRest } from "@/features/asistencia/domain/schedule-time";
@@ -141,6 +142,10 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
   });
   const [notice, setNotice] = useState("");
   const [saving, setSaving] = useState(false);
+  const [copying, setCopying] = useState(false);
+  const [cloneOpen, setCloneOpen] = useState(false);
+  const [clonePending, setClonePending] = useState<string[]>([]);
+  const [cloned, setCloned] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const days = useMemo(() => makeWeek(weekStart), [weekStart]);
   // Temporalmente se permite editar semanas pasadas.
@@ -176,6 +181,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
       }
       return result;
     });
+    if (closed) setClonePending(current => current.filter(cell => !cell.endsWith(":"+date)));
     setNotice("");
   };
   const allowedKind = (kind: Kind, day: Date) => !isHoliday(day) || !isWorkShift(kind);
@@ -210,6 +216,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
       return false;
     }
     setEntries((current) => ({ ...current, [key(id, day)]: next }));
+    setClonePending(current => current.filter(cell => cell !== key(id,day)));
     setNotice("");
     return true;
   };
@@ -227,6 +234,8 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
     days.every((day) => ["VAC", "LIC"].includes(entry(id, day).kind));
 
   const applyLoaded = (result: LoadResult) => {
+    setClonePending([]);
+    setCloned(false);
     if (!result.ok) {
       setNotice("No se pudo cargar el horario.");
       setMode("error");
@@ -263,6 +272,8 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
   // El reinicio de estado ocurre en los handlers (no dentro del efecto),
   // para evitar setState síncrono en useEffect.
   const resetFor = (nextStore: string) => {
+    setClonePending([]);
+    setCloned(false);
     setNotice("");
     if (!nextStore || nextStore === "all") {
       setEntries({});
@@ -342,10 +353,36 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
       setCalendarTarget(null);
     }
   };
+  const copyPreviousWeek = async () => {
+    if (!canEdit || storeId === "all") return;
+    setCloneOpen(false);
+    setCopying(true);
+    setSaving(true);
+    setNotice("Cargando horario de la semana anterior…");
+    try {
+      const result = await waitForResponse(loadWeeklySchedule({storeId,weekStart:shiftScheduleDate(weekStart,-7)}));
+      if (!result.ok) { setNotice("No se pudo consultar la semana anterior."); return; }
+      if (!result.schedule) { setNotice("Esta tienda no tiene un horario guardado para la semana anterior."); return; }
+      const draft = clonePreviousSchedule({weekStart,employeeIds:team.map(employee=>employee.id),holidays,current:entries,previous:result.schedule.entries});
+      if (!draft.copied) { setNotice("No hay turnos o descansos de la semana anterior que se puedan copiar al equipo actual."); return; }
+      setEntries(draft.entries);
+      setHasCapa(result.schedule.hasCapa);
+      setClonePending(draft.pending);
+      setCloned(true);
+      setViewBy("type");
+      setNotice(`Se copiaron ${draft.copied} asignaciones de la semana anterior. Revisa el borrador y guárdalo.${draft.pending.length ? ` Hay ${draft.pending.length} asignaciones pendientes de revisar.` : ""} Los feriados y ausencias no se trasladan automáticamente.`);
+    } catch (error) {
+      setNotice(requestErrorMessage(error,"No se pudo copiar el horario anterior."));
+    } finally { setCopying(false); setSaving(false); }
+  };
   const save = async () => {
     if (!canEdit) return;
     if (!storeId || storeId === "all") {
       setNotice("Selecciona una tienda para guardar.");
+      return;
+    }
+    if (clonePending.length) {
+      setNotice(`Revisa las ${clonePending.length} asignaciones pendientes de la copia antes de guardar.`);
       return;
     }
     const invalid = team.find(
@@ -495,7 +532,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
               <input
                 type="checkbox"
                 checked={hasCapa}
-                disabled={!editable}
+                disabled={!canEdit}
                 onChange={(event) => setHasCapa(event.target.checked)}
                 className="size-4 rounded border-slate-300 text-indigo-600"
               />
@@ -558,7 +595,8 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
             ) : null}
             {isEdit ? (
               <>
-                {hasSaved ? (
+                {storeId !== "all" ? <button type="button" disabled={!canEdit} onClick={() => setCloneOpen(true)} className={`${ghostBtn} max-w-full grow sm:grow-0`}>{copying ? "Copiando…" : "Copiar semana anterior"}</button> : null}
+                {hasSaved || cloned ? (
                   <button
                     type="button"
                     onClick={reloadSchedule}
@@ -574,12 +612,13 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
                   onClick={save}
                   className={`${primaryBtn} max-w-full grow sm:grow-0`}
                 >
-                  {saving ? "Guardando..." : "Guardar horario"}
+                  {saving && !copying ? "Guardando..." : "Guardar horario"}
                 </button>
               </>
             ) : null}
           </div>
         </div>
+        {isEdit && clonePending.length ? <p role="status" className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">{clonePending.length} turnos pendientes de asignar. Selecciona un tipo en las celdas marcadas antes de guardar.</p> : null}
         {notice ? (
           <p
             role="status"
@@ -747,8 +786,8 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
                       return (
                         <td key={day.toISOString()} className="px-1.5 py-2">
                           <select
-                            disabled={!editable}
-                            value={current.kind}
+                            disabled={!canEdit}
+                            value={clonePending.includes(key(employee.id,day)) ? "" : current.kind}
                             onChange={(event) => {
                               const kind = event.target.value as Kind;
                               if (kind === "P") openCustom(employee.id, day);
@@ -762,6 +801,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
                             className="w-full rounded-md border px-1.5 py-1 text-xs font-medium disabled:opacity-60"
                             style={{ backgroundColor: shiftColor(viewType(current).code).fill, color: shiftColor(viewType(current).code).color, borderColor: shiftColor(viewType(current).code).color + "55" }}
                           >
+                            {clonePending.includes(key(employee.id,day)) ? <option value="" disabled>Pendiente de asignar</option> : null}
                             {Object.keys(labels).map((kind) => (
                               <option key={kind} value={kind} disabled={!allowedKind(kind as Kind, day)}>
                                 {labels[kind as Kind]}
@@ -841,6 +881,20 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
         ) : null}
       </section>
 
+      <Modal
+        open={cloneOpen && canEdit}
+        title="Copiar semana anterior"
+        description="Se copiarán los turnos y descansos del mismo colaborador y día de la semana, así como la configuración CAPA."
+        onClose={() => setCloneOpen(false)}
+        maxWidthClassName="max-w-md"
+      >
+        <div className="space-y-3 text-sm text-slate-600">
+          <p>Origen: {shiftScheduleDate(weekStart,-7).split("-").reverse().join("/")} · Destino: {weekStart.split("-").reverse().join("/")}</p>
+          <p>Los turnos del borrador que coincidan serán reemplazados. Los feriados, vacaciones y licencias no se copian automáticamente. Se conservarán los ya asignados en la semana de destino.</p>
+          <p>No se guardará nada hasta que confirmes el horario.</p>
+          <div className="flex flex-wrap justify-end gap-2"><button type="button" className={ghostBtn} onClick={() => setCloneOpen(false)}>Cancelar</button><button type="button" className={primaryBtn} onClick={copyPreviousWeek}>Copiar horario</button></div>
+        </div>
+      </Modal>
       <Modal
         open={Boolean(calendarTarget)}
         confirmOnClose={canEdit && calendarEditing}
