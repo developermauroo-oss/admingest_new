@@ -165,7 +165,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
   const acCount = (id: string) =>
     days.filter((day) => entry(id, day).kind === "AC").length;
   const restCount = (id: string) =>
-    days.filter((day) => entry(id, day).kind === "D").length;
+    days.filter((day) => !clonePending.includes(key(id,day)) && entry(id, day).kind === "D").length;
   const toggleHoliday = (day: Date, closed: boolean) => {
     if (!canEdit || storeId === "all") return;
     const date = dateValue(day);
@@ -208,7 +208,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
     }
     if (
       next.kind === "D" &&
-      entry(id, day).kind !== "D" &&
+      (entry(id, day).kind !== "D" || clonePending.includes(key(id,day))) &&
       restCount(id) >= 1
     ) {
       setNotice("Solo se permite un día de descanso por colaborador y semana.");
@@ -229,7 +229,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
   const difference = (id: string) => totalMinutes(id) - 48 * 60;
   const hourBalance = (id: string) => weeklyHourBalance(totalMinutes(id), onLeave(id));
   const coverage = days.map((day) => storeId === "all" ? [] : coverageGaps(team.map((employee) => entry(employee.id, day)), isHoliday(day)));
-  const noRest = (id: string) => missingWeeklyRest(days.map(day => entry(id, day).kind));
+  const noRest = (id: string) => missingWeeklyRest(days.map(day => clonePending.includes(key(id,day)) ? "" : entry(id, day).kind));
   const onLeave = (id: string) =>
     days.every((day) => ["VAC", "LIC"].includes(entry(id, day).kind));
 
@@ -659,7 +659,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
                     end: item.end,
                     breakMinutes: pauseMinutes(item),
                     effectiveMinutes: durationMinutes(item),
-                    label: offLabels[item.kind] ?? labels[item.kind],
+                    label: clonePending.includes(key(employee.id,day)) ? "Pendiente de asignar" : offLabels[item.kind] ?? labels[item.kind],
                   };
                 }),
               }))}
