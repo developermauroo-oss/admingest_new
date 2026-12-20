@@ -62,3 +62,21 @@ export function weeklyHourBalance(totalMinutes: number, onLeave = false) {
 
 export function isWorkShift(kind: string) { return ["A","C","AC","P"].includes(kind); }
 export function missingWeeklyRest(kinds: string[]) { return kinds.some(isWorkShift) && !kinds.includes("D"); }
+
+export type ClosingCoverage = { minute: number; count: number };
+export function closingCoverage(entries: CoverageEntry[], closed = false): ClosingCoverage | null {
+  if (closed) return null;
+  const intervals = entries.flatMap(row => {
+    if (!isWorkShift(row.kind)) return [];
+    const interval = shiftInterval(row.start, row.end);
+    return interval ? [interval] : [];
+  });
+  const minute = Math.max(22 * 60, ...intervals.map(row => row.endMinute));
+  return { minute, count: intervals.filter(row => row.startMinute < minute && row.endMinute >= minute).length };
+}
+export function closingCoverageMessage(closing: ClosingCoverage) {
+  const clock = closing.minute === 1440 ? "00:00" : clockLabel(closing.minute);
+  return closing.count === 0 ? `Sin personal al cierre (${clock})` :
+    closing.count === 1 ? `Cierre excepcional: 1 persona (${clock})` :
+    `Cierre: ${closing.count} personas (${clock})`;
+}

@@ -1,6 +1,6 @@
 "use client";
 
-import { clockLabel, coverageMessage, shiftInterval, minutesLabel, weeklyHourBalance, type CoverageGap } from "@/features/asistencia/domain/schedule-time";
+import { clockLabel, coverageMessage, shiftInterval, minutesLabel, weeklyHourBalance, closingCoverageMessage, type ClosingCoverage, type CoverageGap } from "@/features/asistencia/domain/schedule-time";
 import { packCalendarShifts } from "@/features/asistencia/domain/schedule-calendar";
 import { shiftColor, SHIFT_COLORS, type EmployeeColor } from "@/features/asistencia/domain/schedule-colors";
 
@@ -16,7 +16,7 @@ type Shift = {
   effectiveMinutes: number;
   label: string;
 };
-type Day = { date: Date; closed: boolean; gaps: CoverageGap[]; shifts: Shift[] };
+type Day = { date: Date; closed: boolean; closing: ClosingCoverage | null; gaps: CoverageGap[]; shifts: Shift[] };
 type Balance = { id: string; name: string; minutes: number; onLeave: boolean; noRest: boolean; employeeColor: EmployeeColor };
 
 const OPEN = 420, CLOSE = 1440, SPAN = CLOSE - OPEN;
@@ -91,6 +91,7 @@ export function AttendanceCalendar({ days, balances, disabled, canEdit, onEdit, 
             <div key={"header-" + day.date.toISOString()} className={"min-w-0 border-b border-r border-slate-200 px-2 py-2 text-center " + (day.closed ? "bg-orange-50" : day.gaps.length ? "bg-rose-50/70" : "bg-slate-50")}>
               <p className="text-xs font-semibold capitalize text-slate-700">{day.date.toLocaleDateString("es-PE", { weekday: "short", day: "2-digit", month: "2-digit" })}</p>
               <p className={"mt-1 text-[10px] font-semibold " + (day.closed ? "text-orange-800" : day.gaps.length ? "text-rose-700" : "text-emerald-700")}>{day.closed ? "Feriado · Cerrado" : day.gaps.length ? "Faltan " + minutesLabel(gapMinutes(day.gaps)) : "Cobertura OK"}</p>
+              {day.closing ? <p className={"mt-1 text-[10px] font-semibold " + (day.closing.count === 0 ? "text-rose-700" : day.closing.count === 1 ? "text-amber-700" : "text-emerald-700")}>{closingCoverageMessage(day.closing)}</p> : null}
               {canEdit ? <button type="button" onClick={() => onToggleHoliday(day.date, !day.closed)} className="mt-1 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[10px] text-slate-600">{day.closed ? "Reabrir día" : "Marcar feriado"}</button> : null}
               {day.gaps.map((gap) => <p key={gap.start} className="text-[10px] leading-tight text-rose-700">{coverageMessage(gap)}</p>)}
             </div>

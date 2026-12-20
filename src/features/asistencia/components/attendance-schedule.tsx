@@ -6,7 +6,7 @@ import { Modal } from "@/components/ui/modal";
 import { clonePreviousSchedule, shiftScheduleDate } from "@/features/asistencia/domain/schedule-clone";
 import { AttendanceCalendar } from "@/features/asistencia/components/attendance-calendar";
 import { assignEmployeeColors, DEFAULT_EMPLOYEE_COLOR, shiftColor, SHIFT_COLORS } from "@/features/asistencia/domain/schedule-colors";
-import { grossMinutes, defaultBreakMinutes, formatHours, coverageGaps, coverageMessage, minutesLabel, weeklyHourBalance, isWorkShift, missingWeeklyRest } from "@/features/asistencia/domain/schedule-time";
+import { grossMinutes, defaultBreakMinutes, formatHours, coverageGaps, coverageMessage, minutesLabel, weeklyHourBalance, isWorkShift, missingWeeklyRest, closingCoverage, closingCoverageMessage } from "@/features/asistencia/domain/schedule-time";
 import { isUnconfirmedResponse, requestErrorMessage, waitForResponse } from "@/lib/request-feedback";
 import {
   loadWeeklySchedule,
@@ -144,6 +144,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
   const [saving, setSaving] = useState(false);
   const [copying, setCopying] = useState(false);
   const [cloneOpen, setCloneOpen] = useState(false);
+  const [closingExceptionOpen, setClosingExceptionOpen] = useState(false);
   const [clonePending, setClonePending] = useState<string[]>([]);
   const [cloned, setCloned] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -229,6 +230,8 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
   const difference = (id: string) => totalMinutes(id) - 48 * 60;
   const hourBalance = (id: string) => weeklyHourBalance(totalMinutes(id), onLeave(id));
   const coverage = days.map((day) => storeId === "all" ? [] : coverageGaps(team.map((employee) => entry(employee.id, day)), isHoliday(day)));
+  const closingByDay = days.map(day => storeId === "all" ? null : closingCoverage(team.map(employee => entry(employee.id,day)), isHoliday(day)));
+  const exceptionalClosingDays = days.filter((_,index) => closingByDay[index]?.count === 1);
   const noRest = (id: string) => missingWeeklyRest(days.map(day => clonePending.includes(key(id,day)) ? "" : entry(id, day).kind));
   const onLeave = (id: string) =>
     days.every((day) => ["VAC", "LIC"].includes(entry(id, day).kind));
@@ -375,7 +378,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
       setNotice(requestErrorMessage(error,"No se pudo copiar el horario anterior."));
     } finally { setCopying(false); setSaving(false); }
   };
-  const save = async () => {
+  const save = async (confirmSingleClosing = false) => {
     if (!canEdit) return;
     if (!storeId || storeId === "all") {
       setNotice("Selecciona una tienda para guardar.");
@@ -402,6 +405,16 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
       setNotice(`${days[gapDay].toLocaleDateString("es-PE", { weekday: "long", day: "2-digit", month: "2-digit" })}: ${coverage[gapDay].map(coverageMessage).join(" · ")}.`);
       return;
     }
+    const noClosing = closingByDay.findIndex(closing => closing?.count === 0);
+    if (noClosing >= 0) {
+      setNotice(`${dateValue(days[noClosing])}: falta personal al cierre.`);
+      return;
+    }
+    if (exceptionalClosingDays.length && !confirmSingleClosing) {
+      setClosingExceptionOpen(true);
+      return;
+    }
+    setClosingExceptionOpen(false);
     setSaving(true);
     try {
       const result = await waitForResponse(saveWeeklySchedule({
@@ -409,6 +422,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
         weekStart: dateValue(days[0]),
         hasCapa,
         holidays,
+        singleClosingExceptions: confirmSingleClosing ? exceptionalClosingDays.map(dateValue) : [],
         entries: team.flatMap((employee) =>
           days.map((day) => {
             const item = entry(employee.id, day);
@@ -609,7 +623,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
                 <button
                   type="button"
                   disabled={!editable || saving}
-                  onClick={save}
+                  onClick={() => void save()}
                   className={`${primaryBtn} max-w-full grow sm:grow-0`}
                 >
                   {saving && !copying ? "Guardando..." : "Guardar horario"}
@@ -647,6 +661,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
                 date: day,
                 gaps: coverage[index],
                 closed: isHoliday(day),
+                closing: closingByDay[index],
                 shifts: team.map((employee) => {
                   const item = entry(employee.id, day);
                   return {
@@ -711,6 +726,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
                       </span>
                       {isHoliday(day) ? <span className="mt-1 block text-[10px] font-bold text-orange-800">Feriado · Cerrado</span> : null}
                       {canEdit && storeId !== "all" ? <button type="button" onClick={() => toggleHoliday(day, !isHoliday(day))} className="mt-1 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[10px] text-slate-600">{isHoliday(day) ? "Reabrir día" : "Marcar feriado"}</button> : null}
+                      {closingByDay[index] ? <span className={`mt-1 block text-[10px] font-semibold ${closingByDay[index]!.count === 0 ? "text-rose-700" : closingByDay[index]!.count === 1 ? "text-amber-700" : "text-emerald-700"}`}>{closingCoverageMessage(closingByDay[index]!)}</span> : null}
                       {coverage[index].map((gap) => (
                         <span key={`${gap.start}-${gap.end}`} className="mt-1 block text-[10px] font-medium leading-tight text-rose-700">
                           {coverageMessage(gap)}
@@ -871,7 +887,7 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
           <div className="border-t border-slate-200 bg-slate-50/50 px-4 py-2 text-[11px] text-slate-500">
             A 7 h · C 7 h · AC 11 h (máx. 1) · Descanso máx. 1 · Meta{" "}
             {targetStoreHours} h tienda{hasCapa ? " + 2 h CAPA" : ""} ·
-            Personalizado: descanso configurable · Cobertura continua 09:00–22:00 salvo feriados · Las horas sobre 48 h se consideran extras. {holidays.length ? "Semana con feriado: el faltante se informa sin bloquear el guardado." : ""}
+            Personalizado: descanso configurable · Cobertura continua 09:00–22:00 salvo feriados · Cierre: mínimo 2 personas, salvo excepción confirmada · Las horas sobre 48 h se consideran extras. {holidays.length ? "Semana con feriado: el faltante se informa sin bloquear el guardado." : ""}
           </div>
         ) : mode === "view" ? (
           <div className="border-t border-slate-200 bg-slate-50/50 px-4 py-2 text-[11px] text-slate-500">
@@ -881,6 +897,27 @@ export function AttendanceSchedule({ employees }: { employees: Employee[] }) {
         ) : null}
       </section>
 
+      <Modal
+        open={closingExceptionOpen && canEdit}
+        title="Confirmar cierre excepcional"
+        description="La regla habitual es contar con al menos dos colaboradores al cierre. Los siguientes días tienen solo uno."
+        onClose={() => setClosingExceptionOpen(false)}
+        maxWidthClassName="max-w-md"
+      >
+        <div className="space-y-3 text-sm text-slate-600">
+          <ul className="space-y-1 rounded-lg bg-amber-50 p-3 text-amber-900">
+            {exceptionalClosingDays.map(day => {
+              const closing = closingByDay[days.indexOf(day)];
+              return <li key={dateValue(day)}>{day.toLocaleDateString("es-PE", {weekday:"long",day:"2-digit",month:"2-digit"})} · {closing ? closingCoverageMessage(closing) : ""}</li>;
+            })}
+          </ul>
+          <p>Corrige los turnos si es posible. Confirma únicamente si se trata de una excepción necesaria.</p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <button type="button" className={ghostBtn} onClick={() => setClosingExceptionOpen(false)}>Corregir horario</button>
+            <button type="button" className={primaryBtn} onClick={() => void save(true)}>Confirmar y guardar</button>
+          </div>
+        </div>
+      </Modal>
       <Modal
         open={cloneOpen && canEdit}
         title="Copiar semana anterior"

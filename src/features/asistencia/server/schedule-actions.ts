@@ -2,12 +2,12 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { grossMinutes, defaultBreakMinutes, storedBreakMinutes, formatHours, coverageGaps, coverageMessage, minutesLabel, weeklyHourBalance, isWorkShift, missingWeeklyRest } from "@/features/asistencia/domain/schedule-time";
+import { grossMinutes, defaultBreakMinutes, storedBreakMinutes, formatHours, coverageGaps, coverageMessage, minutesLabel, weeklyHourBalance, isWorkShift, missingWeeklyRest, closingCoverage, closingCoverageMessage } from "@/features/asistencia/domain/schedule-time";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 
 const entrySchema = z.object({ personaId: z.string().uuid(), date: z.string().date(), kind: z.enum(["A","C","AC","D","P","VAC","LIC","F"]), start: z.string().regex(/^\d{2}:\d{2}$/).nullable(), end: z.string().regex(/^\d{2}:\d{2}$/).nullable(), hasBreak: z.boolean(), breakMinutes: z.number().int().min(0).max(1439).optional(), hours: z.number().min(0).max(12) });
-const scheduleSchema = z.object({ storeId: z.string().uuid(), weekStart: z.string().date(), hasCapa: z.boolean(), holidays: z.array(z.string().date()).max(7).default([]), entries: z.array(entrySchema) });
+const scheduleSchema = z.object({ storeId: z.string().uuid(), weekStart: z.string().date(), hasCapa: z.boolean(), holidays: z.array(z.string().date()).max(7).default([]), singleClosingExceptions: z.array(z.string().date()).max(7).default([]), entries: z.array(entrySchema) });
 
 export async function saveWeeklySchedule(input: unknown) {
  const parsed = scheduleSchema.safeParse(input); if (!parsed.success) return { ok:false, message:"Datos de horario inválidos." };
@@ -46,9 +46,15 @@ export async function saveWeeklySchedule(input: unknown) {
    if ((holidays.includes(row.date) && isWorkShift(row.kind)) || (row.kind === "F" && !holidays.includes(row.date))) return {ok:false,message:"Los feriados deben corresponder a días de cierre sin turnos."};
    seen.add(key);
  }
+ const exceptionalDates = new Set(parsed.data.singleClosingExceptions);
+ if ([...exceptionalDates].some(date => !dates.includes(date) || holidays.includes(date))) return {ok:false,message:"Las excepciones de cierre deben corresponder a días abiertos de la semana."};
  for (const date of dates) {
-   const gaps = coverageGaps(parsed.data.entries.filter(row => row.date === date), holidays.includes(date));
+   const rows = parsed.data.entries.filter(row => row.date === date);
+   const gaps = coverageGaps(rows, holidays.includes(date));
    if (gaps.length) return {ok:false,message:`${date}: ${gaps.map(coverageMessage).join(" · ")}.`};
+   const closing = closingCoverage(rows, holidays.includes(date));
+   if (closing && closing.count === 0) return {ok:false,message:`${date}: ${closingCoverageMessage(closing)}.`};
+   if (closing?.count === 1 && !exceptionalDates.has(date)) return {ok:false,message:`${date}: se requieren dos personas al cierre o una excepción confirmada.`};
  }
  const byPerson = new Map<string, typeof parsed.data.entries>(); for (const item of parsed.data.entries) byPerson.set(item.personaId,[...(byPerson.get(item.personaId)??[]),item]);
  for (const [personId, rows] of byPerson) {
