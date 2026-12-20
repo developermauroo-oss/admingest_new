@@ -14,6 +14,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { SalesProgressBar } from "@/features/ventas/components/sales-progress";
 import type { DailyQuotaPageData } from "@/features/cuotas/domain/types";
+import { isDailyQuotaDate, quotaDateOffset, quotaWeekDates } from "@/features/cuotas/domain/daily-quota-dates";
 
 function money(value: number) {
   return new Intl.NumberFormat("es-PE", {
@@ -32,7 +33,7 @@ const cardClass =
 const inputClass =
   "control-input h-10 disabled:bg-slate-50 disabled:text-slate-400";
 
-export function DailyQuotaView({ data }: { data: DailyQuotaPageData }) {
+export function DailyQuotaView({ data, today }: { data: DailyQuotaPageData; today: string }) {
   const router = useRouter();
   const [amt, setAmt] = useState(
     data.quota ? String(data.quota.values.amt) : "",
@@ -45,9 +46,22 @@ export function DailyQuotaView({ data }: { data: DailyQuotaPageData }) {
   );
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
-  const [today] = useState(() =>
-    new Date().toLocaleDateString("en-CA", { timeZone: "America/Lima" }),
-  );
+  const [dateDraft, setDateDraft] = useState(data.date);
+  const [navigating, setNavigating] = useState(false);
+  const busy = saving || navigating;
+  const canSave = !busy && dateDraft === data.date;
+  const tomorrow = quotaDateOffset(today, 1);
+  const week = quotaWeekDates(data.date);
+  const weekdayLabels = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
+  const future = data.date > today;
+  const dateButtonClass = "min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50";
+
+  function goToDate(date: string) {
+    if (busy || !isDailyQuotaDate(date)) return;
+    if (date === data.date) { setDateDraft(date); return; }
+    setNavigating(true);
+    window.location.assign("/cuotas/diaria?fecha=" + encodeURIComponent(date));
+  }
 
   if (!data.schemaReady) {
     return (
@@ -67,8 +81,8 @@ export function DailyQuotaView({ data }: { data: DailyQuotaPageData }) {
     setMessage("Sugerencia cargada. Revisa los valores antes de guardar.");
   }
 
-  async function save() {
-    if (saving) return;
+  async function save(nextDay = false) {
+    if (!canSave) return;
 
     if (amt.trim() === "" || laminas.trim() === "" || scPlus.trim() === "") {
       setMessage("Ingresa AMT, Láminas y SC+.");
@@ -113,7 +127,12 @@ export function DailyQuotaView({ data }: { data: DailyQuotaPageData }) {
         throw new Error(payload.message ?? "No se pudo guardar la cuota.");
       }
 
-      setMessage("Cuota diaria guardada.");
+      if (nextDay) {
+        setNavigating(true);
+        window.location.assign("/cuotas/diaria?fecha=" + quotaDateOffset(data.date, 1));
+        return;
+      }
+      setMessage(future ? "Cuota diaria programada." : "Cuota diaria guardada.");
       router.refresh();
     } catch (error) {
       setMessage(
@@ -126,29 +145,36 @@ export function DailyQuotaView({ data }: { data: DailyQuotaPageData }) {
   }
 
   return (
-    <div className="space-y-4">
-      <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+    <div className="w-full min-w-0 space-y-4">
+      <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
         <form
           method="get"
-          className="flex flex-col gap-2 sm:flex-row sm:items-end"
+          onSubmit={(event) => { event.preventDefault(); goToDate(dateDraft); }}
+          className="flex flex-wrap items-end gap-2"
         >
           <label className="w-full sm:w-52">
             <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-              Fecha
+              Fecha de la cuota
             </span>
             <input
               type="date"
               name="fecha"
-              defaultValue={data.date}
-              className="control-input h-10"
+              value={dateDraft}
+              required
+              disabled={busy}
+              onChange={(event) => setDateDraft(event.target.value)}
+              className="control-input h-10 min-w-0"
             />
           </label>
           <button
             type="submit"
-            className="h-10 rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-600"
+            disabled={busy || !isDailyQuotaDate(dateDraft)}
+            className={dateButtonClass + " h-10"}
           >
             Ver fecha
           </button>
+          <button type="button" disabled={busy} onClick={() => goToDate(today)} className={dateButtonClass + " h-10"}>Hoy</button>
+          <button type="button" disabled={busy} onClick={() => goToDate(tomorrow)} className={dateButtonClass + " h-10"}>Mañana</button>
           <Link
             href="/ventas/dia"
             className="inline-flex h-10 items-center justify-center rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-600 sm:ml-auto"
@@ -156,6 +182,27 @@ export function DailyQuotaView({ data }: { data: DailyQuotaPageData }) {
             Día de venta
           </Link>
         </form>
+        {dateDraft !== data.date ? <p className="mt-2 text-xs font-medium text-amber-700">Pulsa «Ver fecha» para cargar y editar la cuota del día elegido.</p> : null}
+        <div className="mt-4 border-t border-slate-100 pt-3">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <button type="button" aria-label="Semana anterior" disabled={busy} onClick={() => goToDate(quotaDateOffset(data.date,-7))} className={dateButtonClass}>‹</button>
+            <p className="min-w-0 text-center text-xs font-semibold text-slate-600">{formatDate(week[0])} – {formatDate(week[6])}</p>
+            <button type="button" aria-label="Semana siguiente" disabled={busy} onClick={() => goToDate(quotaDateOffset(data.date,7))} className={dateButtonClass}>›</button>
+          </div>
+          <div className="grid grid-cols-7 gap-1 sm:gap-2" role="group" aria-label="Días de la semana">
+            {week.map((date,index) => {
+              const selected = date === data.date;
+              const registered = selected ? Boolean(data.quota) : data.history.some(row=>row.date===date);
+              return <button key={date} type="button" disabled={busy} aria-pressed={selected} aria-label={weekdayLabels[index]+" "+formatDate(date)+(registered?" · Cuota registrada":"")+(date===today?" · Hoy":"")} onClick={() => goToDate(date)} className={`flex min-w-0 flex-col items-center gap-0.5 rounded-lg border px-0.5 py-2 transition disabled:opacity-50 ${selected ? "border-indigo-500 bg-indigo-50 text-indigo-800" : "border-slate-200 bg-white text-slate-600 hover:border-indigo-300"}`}>
+                <span className="text-[10px] font-medium">{weekdayLabels[index]}</span>
+                <span className="text-sm font-bold tabular-nums">{date.slice(8,10)}</span>
+                <span aria-hidden="true" className={`size-1.5 rounded-full ${registered ? "bg-emerald-500" : "bg-slate-200"}`} />
+                {date===today ? <span className="text-[9px] font-semibold text-indigo-600">Hoy</span> : null}
+              </button>;
+            })}
+          </div>
+          <p className="mt-2 text-[11px] text-slate-500">El punto verde indica una cuota registrada. Selecciona un día para programar o modificar su cuota.</p>
+        </div>
       </section>
 
       {/* Cuota (1/3) + avance de la fecha (2/3) */}
@@ -165,13 +212,14 @@ export function DailyQuotaView({ data }: { data: DailyQuotaPageData }) {
             <div>
               <p className="text-sm font-semibold text-slate-900">
                 Cuota del {formatDate(data.date)}
+                {future ? <span className="ml-2 rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">Futura</span> : null}
               </p>
               <p className="mt-0.5 text-xs text-slate-400">
                 {data.quota?.journeyStatus === "cerrada"
                   ? "Puedes editar la cuota. El reporte conserva la meta del cierre."
                   : data.quota
                     ? "La cuota se puede actualizar aunque la jornada esté abierta."
-                    : "Todavía no hay una cuota registrada para esta fecha."}
+                    : future ? "Programa la cuota antes de abrir la jornada de venta." : "Todavía no hay una cuota registrada para esta fecha."}
               </p>
             </div>
 
@@ -200,7 +248,7 @@ export function DailyQuotaView({ data }: { data: DailyQuotaPageData }) {
                 type="number"
                 min="0"
                 step="0.01"
-                disabled={saving}
+                disabled={!canSave}
                 value={amt}
                 onChange={(event) => setAmt(event.target.value)}
                 placeholder="S/ 0.00"
@@ -215,7 +263,7 @@ export function DailyQuotaView({ data }: { data: DailyQuotaPageData }) {
                 type="number"
                 min="0"
                 step="0.01"
-                disabled={saving}
+                disabled={!canSave}
                 value={laminas}
                 onChange={(event) => setLaminas(event.target.value)}
                 placeholder="S/ 0.00"
@@ -230,7 +278,7 @@ export function DailyQuotaView({ data }: { data: DailyQuotaPageData }) {
                 type="number"
                 min="0"
                 step="0.01"
-                disabled={saving}
+                disabled={!canSave}
                 value={scPlus}
                 onChange={(event) => setScPlus(event.target.value)}
                 placeholder="S/ 0.00"
@@ -242,21 +290,21 @@ export function DailyQuotaView({ data }: { data: DailyQuotaPageData }) {
           <div className="mt-4 flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={saving}
-              onClick={save}
+              disabled={!canSave}
+              onClick={() => void save()}
               className="h-10 min-w-0 flex-1 whitespace-nowrap rounded-lg bg-slate-900 px-5 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:bg-slate-200 disabled:text-slate-400"
             >
               {saving
                 ? "Guardando..."
                 : data.quota
                   ? "Actualizar cuota"
-                  : "Guardar cuota"}
+                  : future ? "Programar cuota" : "Guardar cuota"}
             </button>
 
             {data.suggestion ? (
               <button
                 type="button"
-                disabled={saving}
+                disabled={!canSave}
                 onClick={applySuggestion}
                 className="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg border border-indigo-200 bg-indigo-50 px-4 text-sm font-medium text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-40"
               >
@@ -266,13 +314,15 @@ export function DailyQuotaView({ data }: { data: DailyQuotaPageData }) {
             ) : null}
           </div>
 
+          <button type="button" disabled={!canSave} onClick={() => void save(true)} className="mt-2 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">Guardar y siguiente día</button>
+
           {data.suggestion ? (
             <div className="mt-4 rounded-lg border border-indigo-100 bg-indigo-50/40 p-3">
               <p className="text-xs font-semibold text-indigo-800">
                 Cuota sugerida · mes comercial
               </p>
               <p className="mt-0.5 text-[11px] text-indigo-500">
-                {data.suggestion.label}. No se aplica automáticamente.
+                {data.suggestion.label}. No se aplica automáticamente. {future ? "La sugerencia futura es provisional: las ventas aún no realizadas pueden cambiar el saldo." : ""}
               </p>
               <div className="mt-2 grid grid-cols-3 gap-2">
                 {[
@@ -406,6 +456,7 @@ export function DailyQuotaView({ data }: { data: DailyQuotaPageData }) {
                     <td className="border-b border-slate-200 px-4 py-3.5 text-right">
                       <Link
                         href={"/cuotas/diaria?fecha=" + row.date}
+                        onClick={(event) => { if (busy) event.preventDefault(); }}
                         className="inline-flex h-8 items-center rounded-lg border border-indigo-200 bg-indigo-50 px-3 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100"
                       >
                         Editar

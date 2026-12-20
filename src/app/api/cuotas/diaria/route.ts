@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { saveDailyQuota } from "@/features/cuotas/server/mutations";
+import { isDailyQuotaDate, limaToday } from "@/features/cuotas/domain/daily-quota-dates";
 
 const schema = z.object({
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  date: z.string().refine(isDailyQuotaDate, "Fecha inválida").optional().transform(value => value ?? limaToday()),
   amt: z.number().min(0),
   laminas: z.number().min(0),
   scPlus: z.number().min(0),
