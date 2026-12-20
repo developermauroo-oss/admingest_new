@@ -11,7 +11,7 @@ import {
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { SalesProgressBar } from "@/features/ventas/components/sales-progress";
 import type { DailyQuotaPageData } from "@/features/cuotas/domain/types";
 import { isDailyQuotaDate, quotaDateOffset, quotaWeekDates } from "@/features/cuotas/domain/daily-quota-dates";
@@ -52,6 +52,15 @@ export function DailyQuotaView({ data, today }: { data: DailyQuotaPageData; toda
   const canSave = !busy && dateDraft === data.date;
   const tomorrow = quotaDateOffset(today, 1);
   const week = quotaWeekDates(data.date);
+  const weekRef = useRef<HTMLDivElement>(null);
+  const weeklyValues = new Map(data.weekQuotas.map(row => [row.date, row.values]));
+  useEffect(() => {
+    const track = weekRef.current;
+    const selected = track?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (track && selected && track.scrollWidth > track.clientWidth) {
+      track.scrollLeft = selected.offsetLeft - track.offsetLeft - (track.clientWidth - selected.offsetWidth) / 2;
+    }
+  }, [data.date]);
   const weekdayLabels = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
   const future = data.date > today;
   const dateButtonClass = "min-w-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50";
@@ -189,19 +198,41 @@ export function DailyQuotaView({ data, today }: { data: DailyQuotaPageData; toda
             <p className="min-w-0 text-center text-xs font-semibold text-slate-600">{formatDate(week[0])} – {formatDate(week[6])}</p>
             <button type="button" aria-label="Semana siguiente" disabled={busy} onClick={() => goToDate(quotaDateOffset(data.date,7))} className={dateButtonClass}>›</button>
           </div>
-          <div className="grid grid-cols-7 gap-1 sm:gap-2" role="group" aria-label="Días de la semana">
+          <div ref={weekRef} className="relative flex min-w-0 max-w-full snap-x snap-proximity gap-2 overflow-x-auto overscroll-x-contain pb-2 lg:grid lg:grid-cols-7" role="group" aria-label="Cuotas de los días de la semana">
             {week.map((date,index) => {
               const selected = date === data.date;
-              const registered = selected ? Boolean(data.quota) : data.history.some(row=>row.date===date);
-              return <button key={date} type="button" disabled={busy} aria-pressed={selected} aria-label={weekdayLabels[index]+" "+formatDate(date)+(registered?" · Cuota registrada":"")+(date===today?" · Hoy":"")} onClick={() => goToDate(date)} className={`flex min-w-0 flex-col items-center gap-0.5 rounded-lg border px-0.5 py-2 transition disabled:opacity-50 ${selected ? "border-indigo-500 bg-indigo-50 text-indigo-800" : "border-slate-200 bg-white text-slate-600 hover:border-indigo-300"}`}>
-                <span className="text-[10px] font-medium">{weekdayLabels[index]}</span>
-                <span className="text-sm font-bold tabular-nums">{date.slice(8,10)}</span>
-                <span aria-hidden="true" className={`size-1.5 rounded-full ${registered ? "bg-emerald-500" : "bg-slate-200"}`} />
-                {date===today ? <span className="text-[9px] font-semibold text-indigo-600">Hoy</span> : null}
-              </button>;
+              const values = selected ? data.quota?.values : weeklyValues.get(date);
+              const registered = Boolean(values);
+              return (
+                <button key={date} type="button" disabled={busy} aria-pressed={selected}
+                  aria-label={weekdayLabels[index]+" "+formatDate(date)+(values?" · AMT "+money(values.amt)+" · Láminas "+money(values.laminas)+" · SC+ "+money(values.scPlus):" · Sin cuota")+(date===today?" · Hoy":"")}
+                  onClick={() => goToDate(date)}
+                  className={`flex w-[132px] min-w-0 shrink-0 snap-start flex-col rounded-lg border p-2 text-left transition disabled:opacity-50 lg:w-auto lg:p-2 ${selected ? "border-indigo-500 bg-indigo-50" : "border-slate-200 bg-white hover:border-indigo-300"}`}>
+                  <span className="flex min-w-0 items-center justify-between gap-1">
+                    <span className="text-[10px] font-semibold text-slate-500">{weekdayLabels[index]}</span>
+                    <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${registered ? "bg-emerald-500" : "bg-slate-200"}`} />
+                  </span>
+                  <span className="mt-0.5 flex items-baseline gap-1">
+                    <span className={`text-lg font-bold tabular-nums ${selected ? "text-indigo-800" : "text-slate-800"}`}>{date.slice(8,10)}</span>
+                    {date===today ? <span className="text-[9px] font-semibold text-indigo-600">Hoy</span> : null}
+                  </span>
+                  <span className="mt-1.5 flex w-full flex-1 flex-col gap-1 border-t border-slate-200/80 pt-1.5">
+                    {values ? ([
+                      ["AMT",values.amt,"text-indigo-700"],
+                      ["Láminas",values.laminas,"text-slate-700"],
+                      ["SC+",values.scPlus,"text-slate-700"],
+                    ] as const).map(([label,amount,color]) => (
+                      <span key={label} className="block min-w-0">
+                        <span className="block text-[10px] font-medium leading-tight text-slate-500">{label}</span>
+                        <span className={`block break-words text-xs font-bold leading-tight tabular-nums ${color}`}>{money(amount)}</span>
+                      </span>
+                    )) : <span className="flex flex-1 items-center justify-center py-4 text-center text-[11px] font-medium text-slate-400">Sin cuota asignada</span>}
+                  </span>
+                </button>
+              );
             })}
           </div>
-          <p className="mt-2 text-[11px] text-slate-500">El punto verde indica una cuota registrada. Selecciona un día para programar o modificar su cuota.</p>
+          <p className="mt-1 text-[11px] text-slate-500">Importes en soles · Selecciona un día para crear o editar su cuota. <span className="lg:hidden">Desliza para ver toda la semana.</span></p>
         </div>
       </section>
 

@@ -36,6 +36,7 @@ export type DailyQuotaPageData = {
   suggestion: DailyQuotaSuggestion | null;
   progress: DailyQuotaProgress;
   history: DailyQuotaRecord[];
+  weekQuotas: { date: string; values: DailyQuotaValues }[];
 };
 
 

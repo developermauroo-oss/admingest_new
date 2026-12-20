@@ -10,6 +10,7 @@ import type {
 } from "@/features/cuotas/domain/types";
 import { loadSalesDayById } from "@/features/ventas/server/loaders";
 import { remainingCalendarDays, remainingDailyQuota } from "@/features/cuotas/domain/daily-suggestion";
+import { quotaWeekDates } from "@/features/cuotas/domain/daily-quota-dates";
 import { createClient } from "@/lib/supabase/server";
 
 function metric(actual: number, target: number) {
@@ -142,7 +143,8 @@ export async function loadDailyQuotaPage(
 ): Promise<DailyQuotaPageData> {
   const supabase = await createClient();
 
-  const [selectedResult, historyResult, journeysResult, selectedJourneyResult] =
+  const week = quotaWeekDates(date);
+  const [selectedResult, historyResult, journeysResult, selectedJourneyResult, weekResult] =
     await Promise.all([
       supabase
         .from("cuotas_tienda_diarias")
@@ -168,13 +170,20 @@ export async function loadDailyQuotaPage(
         .select("id, estado")
         .eq("fecha", date)
         .maybeSingle(),
+      supabase
+        .from("cuotas_tienda_diarias")
+        .select("fecha, cuota_amt, cuota_laminas, cuota_sc_plus")
+        .gte("fecha", week[0])
+        .lte("fecha", week[6])
+        .order("fecha"),
     ]);
 
   if (
     selectedResult.error ||
     historyResult.error ||
     journeysResult.error ||
-    selectedJourneyResult.error
+    selectedJourneyResult.error ||
+    weekResult.error
   ) {
     return {
       schemaReady: false,
@@ -185,6 +194,7 @@ export async function loadDailyQuotaPage(
       suggestion: null,
       progress: emptyProgress(),
       history: [],
+      weekQuotas: [],
     };
   }
 
@@ -229,6 +239,7 @@ export async function loadDailyQuotaPage(
     suggestion,
     progress,
     history,
+    weekQuotas: (weekResult.data ?? []).map(row => ({date: row.fecha, values: {amt: Number(row.cuota_amt), laminas: Number(row.cuota_laminas), scPlus: Number(row.cuota_sc_plus)}})),
   };
 }
 
