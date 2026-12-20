@@ -339,13 +339,7 @@ export async function loadCommercialIntelligence(
   const supabase = await createClient();
 
   try {
-    const [lines, statusResult] = await Promise.all([
-      pagedMetrics(supabase, cycle.startDate, cycle.endDate),
-      supabase
-        .from("personas")
-        .select("id, is_active, puede_vender, estado_laboral"),
-    ]);
-    if (statusResult.error) throw new Error("No se pudo consultar el estado del personal.");
+    const lines = await pagedMetrics(supabase, cycle.startDate, cycle.endDate);
 
     // La tienda siempre considera TODAS las ventas históricas.
     // No se filtra por personal activo: una baja no altera logros ni cuotas generales.
@@ -388,14 +382,13 @@ export async function loadCommercialIntelligence(
       };
     });
 
-    const statuses = new Map((statusResult.data ?? []).map((person) => [
-      person.id, person,
-    ]));
+    // Monthly tracking already resolves the authorized store roster using loadPersonalData.
+    // Do not query personas through the supervisor's session: RLS hides those rows.
     const sellers: SellerProjection[] = cycle.sellers
+      .filter((person) => person.active)
       .map((person) => {
-        const status = statuses.get(person.id);
         // Vacaciones no desactivan a quien sigue perteneciendo a la plantilla.
-        const active = Boolean(status?.is_active && status?.puede_vender);
+        const active = person.active;
         const personLines = lines.filter((line) => line.promotor_id === person.id);
         const forecast = makeProjection(
           personLines, person.targets, cycle.startDate, cycle.endDate, tracking.today, model,
@@ -422,8 +415,7 @@ export async function loadCommercialIntelligence(
             ar, person.targets.arPct,
           ),
         };
-      })
-      .filter((seller) => seller.active);
+      });
 
     const { products, opportunities } = includeProducts
       ? await buildInsights(supabase, lines, cycle, general)

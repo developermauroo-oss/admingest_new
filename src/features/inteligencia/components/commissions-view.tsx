@@ -144,7 +144,7 @@ export function CommissionsView({ data }: { data: CommercialIntelligence }) {
           <section className="overflow-x-auto rounded-xl border border-slate-200 bg-white p-5">
             <h2 className="mb-1 font-semibold text-slate-900">Personal activo · avance por caja</h2>
             <p className="mb-4 text-xs text-slate-500">
-              La salida de una persona no modifica el resultado global ni redistribuye cuotas asignadas.
+              {data.sellers.length} colaboradores activos con cuota en el ciclo. La salida de una persona no modifica el resultado global ni redistribuye cuotas asignadas.
             </p>
             <table className="w-full min-w-[600px] text-sm">
               <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500">
@@ -156,6 +156,7 @@ export function CommissionsView({ data }: { data: CommercialIntelligence }) {
                   <th className="p-3 text-right">Ponderado simulado</th></tr>
               </thead>
               <tbody>
+                {data.sellers.length === 0 ? <tr><td colSpan={7} className="p-5 text-center text-xs text-slate-500">No hay colaboradores activos con cuota asignada en este ciclo. Revisa el personal de la tienda y la cuota mensual.</td></tr> : null}
                 {data.sellers.map((seller) => (
                   <tr key={seller.id} className="border-t border-slate-100">
                     <th scope="row" className="p-3 text-left font-medium text-slate-800">{seller.name}</th>
@@ -173,6 +174,7 @@ export function CommissionsView({ data }: { data: CommercialIntelligence }) {
           <section className="rounded-xl border border-slate-200 bg-white p-5">
             <h2 className="mb-3 font-semibold text-slate-900">Comisiones por indicador y promotor</h2>
             <div className="space-y-2">
+              {data.sellers.length === 0 ? <p className="rounded-lg bg-slate-50 p-4 text-xs text-slate-500">No hay colaboradores activos con cuota asignada para mostrar el avance por indicador.</p> : null}
               {data.sellers.map((seller) => (
                 <details key={seller.id} className="rounded-lg border border-slate-200">
                   <summary className="cursor-pointer bg-slate-50 px-4 py-3 text-sm font-medium text-slate-900">

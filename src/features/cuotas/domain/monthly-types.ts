@@ -25,6 +25,8 @@ export type MonthlyActuals = Omit<MonthlyQuotaTargets, "arPct" | "ecoPct"> & {
 
 export type MonthlySeller = {
   id: string;
+  /** Current authorized roster eligibility; never used to redistribute historical targets. */
+  active: boolean;
   name: string;
   role: string;
   days: number;

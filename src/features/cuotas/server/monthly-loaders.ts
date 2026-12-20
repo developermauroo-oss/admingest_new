@@ -289,6 +289,8 @@ async function loadCycleDetail(
     id: string;
     name: string;
     role: string;
+    active: boolean;
+    canSell: boolean;
   }>,
   today: string,
   selectedWeeks: number[] = [],
@@ -359,6 +361,7 @@ async function loadCycleDetail(
 
     return {
       id: participant.id,
+      active: Boolean(person?.active && person?.canSell),
       name: person?.name ?? "Personal",
       role: person?.role ?? "Personal",
       days: participant.days,
