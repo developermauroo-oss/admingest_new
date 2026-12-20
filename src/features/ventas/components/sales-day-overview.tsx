@@ -21,6 +21,7 @@ import type {
   SalesStaffMember,
 } from "@/features/ventas/domain/types";
 import { formatStoreTime } from "@/features/ventas/domain/daily-allocation";
+import { visibleSellerCards } from "@/features/ventas/domain/seller-carousel";
 
 type Progress = Parameters<typeof overallPercent>[0][number];
 
@@ -131,6 +132,8 @@ export function SalesDayOverview({
 }) {
   const trackRef = useRef<HTMLDivElement>(null);
   const [navigation, setNavigation] = useState({ previous: false, next: false });
+  const [visibleCount, setVisibleCount] = useState(1);
+  const cardCount = Math.max(1, Math.min(visibleCount, data.staff.length, 4));
   const useCarousel = carousel && variant !== "pos";
   const configured = Boolean(data.journey?.configured);
 
@@ -138,6 +141,11 @@ export function SalesDayOverview({
     const track = trackRef.current;
     if (!track || !useCarousel || !configured) return;
     const sync = () => {
+      const style = window.getComputedStyle(track);
+      const gap = parseFloat(style.columnGap) || 12;
+      const width = track.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
+      const count = visibleSellerCards(width, data.staff.length, 260, gap);
+      setVisibleCount(current => current === count ? current : count);
       const max = Math.max(0, track.scrollWidth - track.clientWidth);
       const previous = track.scrollLeft > 2;
       const next = track.scrollLeft < max - 2;
@@ -237,7 +245,7 @@ export function SalesDayOverview({
             <span className="text-xs text-slate-400">
               {data.sellerCount} vendedores con cuota
             </span>
-            {useCarousel && data.staff.length > 1 ? (
+            {useCarousel && (navigation.previous || navigation.next) ? (
               <div className="flex shrink-0 gap-1" role="group" aria-label="Navegación de colaboradores">
                 <button type="button" aria-label="Colaborador anterior" disabled={!navigation.previous} onClick={() => moveCarousel(-1)} className="grid size-8 place-items-center rounded-lg border border-slate-200 bg-white text-slate-600 enabled:hover:bg-slate-50 disabled:opacity-40">
                   <FontAwesomeIcon icon={faChevronLeft} className="text-[10px]" />
@@ -277,8 +285,9 @@ export function SalesDayOverview({
             return (
               <article
                 key={person.id}
+                style={useCarousel ? { flexBasis: `calc((100% - ${(cardCount - 1) * 0.75}rem) / ${cardCount})` } : undefined}
                 className={`flex min-w-0 flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm ${useCarousel
-                  ? "shrink-0 snap-start basis-full sm:basis-[calc((100%_-_0.75rem)/2)] xl:basis-[calc((100%_-_1.5rem)/3)] 2xl:basis-[calc((100%_-_2.25rem)/4)]"
+                  ? "shrink-0 snap-start"
                   : isPos
                     ? "grow basis-full sm:basis-[calc((100%_-_0.75rem)/2)] lg:basis-[calc((100%_-_1.5rem)/3)] xl:basis-[calc((100%_-_2.25rem)/4)]"
                     : ""}`}
