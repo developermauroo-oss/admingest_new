@@ -104,6 +104,7 @@ export const SHELL_NAVIGATION: NavigationSection[] = [
             label: "Seguimiento diario",
             href: "/cuotas/seguimiento-diario",
           },
+          { key: "graficos-venta", label: "Gráficos de venta", href: "/cuotas/graficos-venta" },
         ],
       },
     ],
