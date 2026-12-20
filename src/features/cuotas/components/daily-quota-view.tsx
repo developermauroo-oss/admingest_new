@@ -58,7 +58,7 @@ export function DailyQuotaView({ data, today }: { data: DailyQuotaPageData; toda
     const track = weekRef.current;
     const selected = track?.querySelector<HTMLElement>('[aria-pressed="true"]');
     if (track && selected && track.scrollWidth > track.clientWidth) {
-      track.scrollLeft = selected.offsetLeft - track.offsetLeft - (track.clientWidth - selected.offsetWidth) / 2;
+      track.scrollLeft = selected.offsetLeft - (track.clientWidth - selected.offsetWidth) / 2;
     }
   }, [data.date]);
   const weekdayLabels = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
@@ -198,7 +198,7 @@ export function DailyQuotaView({ data, today }: { data: DailyQuotaPageData; toda
             <p className="min-w-0 text-center text-xs font-semibold text-slate-600">{formatDate(week[0])} – {formatDate(week[6])}</p>
             <button type="button" aria-label="Semana siguiente" disabled={busy} onClick={() => goToDate(quotaDateOffset(data.date,7))} className={dateButtonClass}>›</button>
           </div>
-          <div ref={weekRef} className="relative flex min-w-0 max-w-full snap-x snap-proximity gap-2 overflow-x-auto overscroll-x-contain pb-2 lg:grid lg:grid-cols-7" role="group" aria-label="Cuotas de los días de la semana">
+          <div ref={weekRef} className="relative flex min-w-0 max-w-full snap-x snap-proximity gap-2 overflow-x-auto overscroll-x-contain pb-2" role="group" aria-label="Cuotas de los días de la semana">
             {week.map((date,index) => {
               const selected = date === data.date;
               const values = selected ? data.quota?.values : weeklyValues.get(date);
@@ -207,7 +207,7 @@ export function DailyQuotaView({ data, today }: { data: DailyQuotaPageData; toda
                 <button key={date} type="button" disabled={busy} aria-pressed={selected}
                   aria-label={weekdayLabels[index]+" "+formatDate(date)+(values?" · AMT "+money(values.amt)+" · Láminas "+money(values.laminas)+" · SC+ "+money(values.scPlus):" · Sin cuota")+(date===today?" · Hoy":"")}
                   onClick={() => goToDate(date)}
-                  className={`flex w-[132px] min-w-0 shrink-0 snap-start flex-col rounded-lg border p-2 text-left transition disabled:opacity-50 lg:w-auto lg:p-2 ${selected ? "border-indigo-500 bg-indigo-50" : "border-slate-200 bg-white hover:border-indigo-300"}`}>
+                  className={`flex min-w-[124px] flex-1 basis-[124px] shrink-0 snap-start flex-col rounded-lg border p-2 text-left transition disabled:opacity-50 ${selected ? "border-indigo-500 bg-indigo-50" : "border-slate-200 bg-white hover:border-indigo-300"}`}>
                   <span className="flex min-w-0 items-center justify-between gap-1">
                     <span className="text-[10px] font-semibold text-slate-500">{weekdayLabels[index]}</span>
                     <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${registered ? "bg-emerald-500" : "bg-slate-200"}`} />
@@ -232,7 +232,7 @@ export function DailyQuotaView({ data, today }: { data: DailyQuotaPageData; toda
               );
             })}
           </div>
-          <p className="mt-1 text-[11px] text-slate-500">Importes en soles · Selecciona un día para crear o editar su cuota. <span className="lg:hidden">Desliza para ver toda la semana.</span></p>
+          <p className="mt-1 text-[11px] text-slate-500">Importes en soles · Selecciona un día para crear o editar su cuota. Desliza si necesitas ver más días.</p>
         </div>
       </section>
 
