@@ -2,13 +2,14 @@ import "server-only";
 
 import { createClient } from "@/lib/supabase/server";
 import { MAIN_WAREHOUSE } from "@/features/inventario/domain/types";
-import { buildStockAlerts, type AlertProduct, type AlertSale, type AlertStock } from "@/features/inventario/domain/stock-alerts";
-import { daysAgoDateString, peruDateString } from "@/features/ventas/server/loaders";
+import { buildStockAlerts, type AlertProduct, type AlertSale, type AlertStock, type AlertFilters } from "@/features/inventario/domain/stock-alerts";
+import { peruDateString } from "@/features/ventas/server/loaders";
 
-export async function loadStockAlerts() {
+export async function loadStockAlerts(filters: AlertFilters) {
+  if (filters.error) throw new Error(filters.error);
   const supabase = await createClient();
-  const from = daysAgoDateString(6);
-  const to = peruDateString();
+  const { from, to, days } = filters;
+  const end = new Date(Math.min(Date.now(), Date.parse(to + "T00:00:00-05:00") + 86400000));
   const pageSize = 500;
   // No inferir agotados si todavía no existe una toma de inventario aplicada.
   const snapshot = await supabase.from("inventory_snapshots").select("id").eq("status", "applied").limit(1);
@@ -20,7 +21,7 @@ export async function loadStockAlerts() {
       .select("id, producto_id, cantidad, ventas!inner(fecha, estado)")
       .eq("ventas.estado", "confirmada")
       .gte("ventas.fecha", from + "T00:00:00-05:00")
-      .lte("ventas.fecha", new Date().toISOString())
+      .lt("ventas.fecha", end.toISOString())
       .order("id").range(offset, offset + pageSize - 1);
     if (error) throw new Error("No se pudieron consultar las ventas recientes.");
     for (const row of data ?? []) {
@@ -49,5 +50,5 @@ export async function loadStockAlerts() {
       if (!result.data || result.data.length < pageSize) break;
     }
   }
-  return { from, to, alerts: buildStockAlerts(products, sales, stock) };
+  return { from, to, alerts: buildStockAlerts(products, sales, stock, days) };
 }
