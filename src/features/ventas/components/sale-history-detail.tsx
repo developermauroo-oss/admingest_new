@@ -178,6 +178,9 @@ export function SaleHistoryDetail({
               </tr>
             </thead>
             <tbody>
+              {data.items.length === 0 ? (
+                <tr><td colSpan={6} className="px-4 py-6 text-center text-sm text-slate-500">No hay productos registrados para esta venta.</td></tr>
+              ) : null}
               {data.items.map((item) => (
                 <tr key={item.id} className="border-t border-slate-100">
                   <td className="px-4 py-3.5">
@@ -221,6 +224,9 @@ export function SaleHistoryDetail({
         <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
           <h2 className="text-sm font-semibold text-slate-800">Pagos</h2>
           <div className="mt-3 divide-y divide-slate-100">
+            {data.payments.length === 0 ? (
+              <p className="py-2 text-sm text-slate-500">No hay pagos registrados.</p>
+            ) : null}
             {data.payments.map((payment) => (
               <div
                 key={payment.id}
