@@ -47,11 +47,11 @@ export function SalesChartsView({data}:{data:SalesChartsData}){
   return minutes?[{name:person.name,value:rows.reduce((sum,row)=>sum+row.actual[metric],0)*60/minutes}]:[];
  }).sort((a,b)=>b.value-a.value);
  const averages=weekdayAverages(days,metric);
- let running=0,elapsed=0;
- const forecast=data.days.map(day=>{
-  if(day.date<data.today||day.date===data.today&&day.closed){running+=day.actual?.[metric]??0;elapsed++;}
+ const forecast=data.days.map((day,index)=>{
   const completed=day.date<data.today||day.date===data.today&&day.closed;
-  return {date:dateLabel(day.date),goal:cycle?.targets[metric]??null,projection:completed?projectedClose(running,elapsed,data.days.length):null};
+  const elapsedDays=data.days.slice(0,index+1).filter(item=>item.date<data.today||item.date===data.today&&item.closed);
+  const running=elapsedDays.reduce((sum,item)=>sum+(item.actual?.[metric]??0),0);
+  return {date:dateLabel(day.date),goal:cycle?.targets[metric]??null,projection:completed?projectedClose(running,elapsedDays.length,data.days.length):null};
  });
  const axis={fontSize:10,fill:"#64748b"};
  const field="h-10 min-w-0 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700";

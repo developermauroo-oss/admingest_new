@@ -1065,9 +1065,7 @@ export async function loadSaleHistoryDetail(
         .maybeSingle(),
       supabase
         .from("venta_detalles")
-        .select(
-          "id, producto_id, sku, descripcion, serial, cantidad, precio_unitario, subtotal, sc_plus_precio_etiqueta, sc_plus_equipo_producto_id, productos(categoria, categoria_principal, categoria_venta, familia, variante, nombre)",
-        )
+        .select("*")
         .eq("venta_id", id)
         .order("id"),
       supabase
@@ -1098,25 +1096,55 @@ export async function loadSaleHistoryDetail(
     };
   }
 
+  // SC+ introduced a second FK to productos. Read the sold product by
+  // producto_id explicitly instead of relying on ambiguous PostgREST embedding.
+  if (detailsResult.error || paymentsResult.error) {
+    console.error("Error al consultar detalle de venta", detailsResult.error?.code, paymentsResult.error?.code);
+    return {
+      schemaReady: false,
+      schemaMessage: "No se pudieron cargar los productos o pagos de la venta. Actualiza la página e inténtalo nuevamente.",
+      sale: null,
+      items: [],
+      payments: [],
+    };
+  }
+
+  const productIds = [...new Set((detailsResult.data ?? []).map((row) => row.producto_id))];
+  const productResult = productIds.length
+    ? await supabase.from("productos")
+        .select("id, sku, nombre, categoria, categoria_principal, categoria_venta, familia, variante")
+        .in("id", productIds)
+    : { data: [], error: null };
+
+  if (productResult.error) {
+    console.error("Error al consultar productos de la venta", productResult.error.code);
+    return {
+      schemaReady: false,
+      schemaMessage: "No se pudieron cargar los datos del catálogo de esta venta. Actualiza la página.",
+      sale: null,
+      items: [],
+      payments: [],
+    };
+  }
+
+  const products = new Map((productResult.data ?? []).map((product) => [product.id, product] as const));
   const methodNames = new Map(
     paymentMethods.map((method) => [method.code, method.name]),
   );
 
   const items: SaleHistoryItem[] = (detailsResult.data ?? []).map((detail) => {
-    const product = Array.isArray(detail.productos)
-      ? detail.productos[0]
-      : detail.productos;
+    const product = products.get(detail.producto_id);
 
     return {
       id: Number(detail.id),
       productId: detail.producto_id,
-      sku: detail.sku ?? "",
-      name: detail.descripcion ?? product?.nombre ?? "",
-      serial: detail.serial,
+      sku: detail.sku || product?.sku || "—",
+      name: detail.descripcion || product?.nombre || "Producto sin descripción",
+      serial: detail.serial ?? null,
       quantity: Number(detail.cantidad),
       unitPrice: Number(detail.precio_unitario),
       subtotal: Number(detail.subtotal),
-      scPlusLabelPrice: detail.sc_plus_precio_etiqueta === null
+      scPlusLabelPrice: detail.sc_plus_precio_etiqueta == null
         ? null : Number(detail.sc_plus_precio_etiqueta),
       scPlusRelatedDeviceId: detail.sc_plus_equipo_producto_id ?? null,
       category: product?.categoria_principal ?? product?.categoria ?? null,
