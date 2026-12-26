@@ -998,6 +998,9 @@ export async function loadSalesHistory(
   if (filters.promoterId) {
     query = query.eq("promotor_id", filters.promoterId);
   }
+  if (filters.journeyId) {
+    query = query.eq("jornada_id", filters.journeyId);
+  }
 
   if (filters.category) {
     query = query.contains("categorias", [filters.category]);

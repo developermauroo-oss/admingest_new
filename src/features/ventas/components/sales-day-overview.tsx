@@ -1,9 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 
 import {
   faChevronLeft,
+  faReceipt,
   faChevronRight,
   faSquarePlus,
   faTrophy,
@@ -371,6 +373,11 @@ export function SalesDayOverview({
                   {!isPos ? <Cell label="ECO" value={row.eco === null ? "—" : row.eco.toFixed(1) + "%"} /> : null}
                 </div>
 
+                {useCarousel && data.journey ? (
+                  <Link href={`/ventas/dia/${data.journey.id}/${person.id}`} className="inline-flex h-8 w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:border-indigo-300 hover:bg-indigo-50" aria-label={`Ver ventas del día de ${person.name}`}>
+                    <FontAwesomeIcon icon={faReceipt} className="text-[11px]"/> Ver ventas ({person.salesCount})
+                  </Link>
+                ) : null}
                 {allowOperations ? (
                   <div className="mt-auto shrink-0">
                     <button
