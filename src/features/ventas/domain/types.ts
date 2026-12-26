@@ -200,6 +200,7 @@ export type SalePaymentInput = {
 export type SalesHistoryStatusFilter = "todos" | "confirmada" | "anulada";
 
 export type SalesHistoryFilters = {
+  journeyId?: string;
   from: string;
   to: string;
   status: SalesHistoryStatusFilter;
