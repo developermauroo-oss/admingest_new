@@ -52,6 +52,7 @@ export const SHELL_NAVIGATION: NavigationSection[] = [
         children: [
           { key: "cargar", label: "Cargar", href: "/inventario/cargar" },
           { key: "stock", label: "Stock", href: "/inventario/stock" },
+          { key: "conteo", label: "Conteo físico", href: "/inventario/conteo" },
           { key: "alertas", label: "Alertas", href: "/inventario/alertas" },
           {
             key: "movimientos",

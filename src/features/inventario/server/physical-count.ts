@@ -1,0 +1,63 @@
+"use server";
+
+import { createClient } from "@/lib/supabase/server";
+import type { CountHeader, CountSession, CountLocation, ScanMode } from "@/features/inventario/domain/physical-count";
+
+const messages: Record<string,string> = {
+  NO_SNAPSHOT: "No hay un inventario aplicado. Carga el inventario antes de iniciar.",
+  COUNT_NOT_OPEN: "El conteo ya está cerrado o no tienes acceso.",
+  DUPLICATE_IMEI: "Este IMEI ya se contó en esta sesión. No se agregó otra unidad.",
+  SERIAL_REQUIRED: "Este producto requiere su IMEI o serie individual, no el SKU.",
+  USE_IMEI: "El código corresponde a una serie. Usa modo IMEI o Automático.",
+  USE_SKU: "El código corresponde a un SKU. Usa modo SKU o Automático.",
+  CHOOSE_CODE_TYPE: "Código no reconocido. Selecciona IMEI o SKU para registrarlo como incidencia.",
+  INTANGIBLE: "Samsung Care+ no forma parte del inventario físico.",
+  NO_SCAN: "No hay escaneos para deshacer.",
+  INVALID_SCAN: "Código o ubicación no válidos.",
+  AUTH_REQUIRED: "Tu sesión expiró. Vuelve a iniciar sesión.",
+};
+function errorText(error: {message:string;code?:string}) {
+  if (error.code === "23505") return "Ya tienes un conteo abierto. Retómalo desde el historial.";
+  if (error.code === "42P01" || error.code === "PGRST205" || error.code === "PGRST202")
+    return "El módulo requiere el SQL 050 en la base de datos de este entorno.";
+  return messages[error.message] ?? "No se pudo guardar o consultar el conteo. Verifica la conexión.";
+}
+type Result<T> = {data:T;error:null} | {data:null;error:string};
+export async function listPhysicalCounts(): Promise<Result<CountHeader[]>> {
+  const db = await createClient();
+  const {data,error} = await db.from("inventory_physical_counts")
+    .select("id,created_at,closed_at,status").order("created_at",{ascending:false}).limit(50);
+  return error ? {data:null,error:errorText(error)} : {data:(data ?? []) as CountHeader[],error:null};
+}
+export async function getPhysicalCount(id:string): Promise<Result<CountSession>> {
+  const db = await createClient();
+  const {data,error} = await db.from("inventory_physical_counts")
+    .select("id,created_at,closed_at,status,snapshot_id,baseline,scans").eq("id",id).single();
+  return error ? {data:null,error:errorText(error)} : {data:data as CountSession,error:null};
+}
+export async function startPhysicalCount(): Promise<Result<CountSession>> {
+  const db = await createClient();
+  const {data,error} = await db.rpc("start_inventory_physical_count");
+  if (error) return {data:null,error:errorText(error)};
+  return getPhysicalCount(String(data));
+}
+export async function scanPhysicalCount(id:string, location:CountLocation, code:string, mode:ScanMode, request:string): Promise<Result<CountSession>> {
+  const db = await createClient();
+  const {error} = await db.rpc("scan_inventory_physical_count",{
+    p_id:id,p_location:location,p_code:code,p_mode:mode,p_request:request,
+  });
+  if (error) return {data:null,error:errorText(error)};
+  return getPhysicalCount(id);
+}
+export async function undoPhysicalCount(id:string): Promise<Result<CountSession>> {
+  const db = await createClient();
+  const {error} = await db.rpc("undo_inventory_physical_scan",{p_id:id});
+  if (error) return {data:null,error:errorText(error)};
+  return getPhysicalCount(id);
+}
+export async function closePhysicalCount(id:string): Promise<Result<CountSession>> {
+  const db = await createClient();
+  const {error} = await db.rpc("close_inventory_physical_count",{p_id:id});
+  if (error) return {data:null,error:errorText(error)};
+  return getPhysicalCount(id);
+}

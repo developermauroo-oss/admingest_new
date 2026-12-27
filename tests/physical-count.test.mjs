@@ -1,0 +1,29 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { reconcileCount } from "../src/features/inventario/domain/physical-count.ts";
+const e=(code,kind,location,expected)=>({code,sku:code,name:code,kind,location,expected});
+const s=(id,code,kind,location,extra={})=>({id,code,sku:code,name:code,kind,location,known:true,at:"2026-12-27T15:00:00Z",...extra});
+test("SKU repetido suma unidades y no compensa faltantes con sobrantes",()=>{
+  const result=reconcileCount([e("A","sku","stock",2),e("B","sku","stock",2)],
+    [s("1","A","sku","stock"),s("2","A","sku","stock"),s("3","A","sku","stock")]);
+  assert.deepEqual(result.totals,{expected:4,counted:3,matched:2,missing:2,surplus:1,unknown:0});
+});
+test("IMEI en otra ubicación se refleja como faltante y sobrante",()=>{
+  const result=reconcileCount([e("001","imei","stock",1)],[s("1","001","imei","exhibiciones")]);
+  assert.equal(result.totals.matched,0);
+  assert.equal(result.totals.missing,1);
+  assert.equal(result.totals.surplus,1);
+});
+test("anulaciones y códigos desconocidos no alteran el esperado",()=>{
+  const result=reconcileCount([e("A","sku","devoluciones",1)],
+    [s("1","A","sku","devoluciones",{voidedAt:"2026-12-27"}),s("2","XYZ","imei","stock",{known:false})]);
+  assert.equal(result.totals.counted,1);
+  assert.equal(result.totals.unknown,1);
+  assert.equal(result.totals.missing,1);
+});
+test("distingue códigos iguales de diferentes tipos y conserva ceros iniciales",()=>{
+  const result=reconcileCount([e("001","imei","stock",1),e("001","sku","stock",1)],
+    [s("1","001","imei","stock")]);
+  assert.equal(result.totals.matched,1);
+  assert.equal(result.totals.missing,1);
+});

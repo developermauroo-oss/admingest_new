@@ -1,0 +1,230 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { COUNT_LOCATIONS, LOCATION_LABELS, reconcileCount,
+  type CountHeader, type CountSession, type CountLocation, type ScanMode,
+} from "@/features/inventario/domain/physical-count";
+import { startPhysicalCount, getPhysicalCount, scanPhysicalCount, undoPhysicalCount,
+  closePhysicalCount, listPhysicalCounts } from "@/features/inventario/server/physical-count";
+
+const primary = "rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50";
+const secondary = "rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50";
+const panel = "rounded-xl border border-slate-200 bg-white p-4 shadow-sm";
+const date = (value:string) => new Date(value).toLocaleString("es-PE",{timeZone:"America/Lima"});
+type Filter = "all" | "missing" | "surplus" | "matched" | "unknown";
+
+export function PhysicalCountView({initialHistory,initialError}:{
+  initialHistory:CountHeader[];initialError:string|null;
+}) {
+  const [history,setHistory] = useState(initialHistory);
+  const [session,setSession] = useState<CountSession|null>(null);
+  const [location,setLocation] = useState<CountLocation>("stock");
+  const [mode,setMode] = useState<ScanMode>("auto");
+  const [code,setCode] = useState("");
+  const [filter,setFilter] = useState<Filter>("all");
+  const [area,setArea] = useState<CountLocation|"all">("all");
+  const [search,setSearch] = useState("");
+  const [busy,setBusy] = useState(false);
+  const [notice,setNotice] = useState<{text:string;error:boolean}|null>(
+    initialError ? {text:initialError,error:true} : null);
+  const [confirmClose,setConfirmClose] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const lock = useRef(false);
+  const retry = useRef<{key:string;id:string}|null>(null);
+  const report = useMemo(() => reconcileCount(session?.baseline ?? [],session?.scans ?? []),[session]);
+  const last = session?.scans.filter(s => !s.voidedAt).at(-1);
+  const recentImeis = (session?.scans ?? []).filter(s => !s.voidedAt && s.kind === "imei").slice(-5).reverse();
+  const rows = useMemo(() => report.lines.filter(r => {
+    if (area !== "all" && r.location !== area) return false;
+    if (filter === "missing" && r.counted >= r.expected) return false;
+    if (filter === "surplus" && r.counted <= r.expected) return false;
+    if (filter === "matched" && r.counted !== r.expected) return false;
+    if (filter === "unknown" && r.known) return false;
+    return [r.code,r.sku,r.name].some(v => v?.toUpperCase().includes(search.trim().toUpperCase()));
+  }),[report,area,filter,search]);
+  const open = history.find(h => h.status === "open");
+  useEffect(() => {
+    if (session?.status === "open") input.current?.focus();
+  },[session?.id,session?.status]);
+  function accept(data:CountSession) {
+    setSession(data);
+    const header:CountHeader = {id:data.id,status:data.status,created_at:data.created_at,closed_at:data.closed_at};
+    setHistory(prev => [header,...prev.filter(h => h.id !== data.id)]
+      .sort((a,b)=>b.created_at.localeCompare(a.created_at)));
+  }
+  async function run(action:()=>Promise<{data:CountSession|null;error:string|null}>,success:string,clear=false) {
+    if (lock.current) return;
+    lock.current = true; setBusy(true);
+    try {
+      const result = await action();
+      if (!result.data) {
+        setNotice({text:result.error ?? "No se pudo completar la operación.",error:true});
+        return;
+      }
+      accept(result.data);
+      if (clear) { setCode(""); retry.current=null; }
+      if (clear) {
+        const scan=result.data.scans.filter(s=>!s.voidedAt).at(-1);
+        const line=scan && reconcileCount(result.data.baseline,result.data.scans).lines.find(r=>
+          r.code===scan.code && r.kind===scan.kind && r.location===scan.location);
+        setNotice({text:!scan?.known ? "Unidad no identificada registrada como incidencia."
+          : line && line.counted>line.expected ? "Unidad registrada. Sobrante en esta ubicación."
+          : success,error:!scan?.known || Boolean(line && line.counted>line.expected)});
+      } else setNotice({text:success,error:false});
+    } catch {
+      setNotice({text:"Error de conexión. Reintenta antes de continuar.",error:true});
+    } finally {
+      lock.current=false;setBusy(false);input.current?.focus();
+    }
+  }
+  function scan(event:FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!session || session.status !== "open" || !code.trim() || lock.current) return;
+    const key=JSON.stringify([session.id,location,mode,code.trim().toUpperCase()]);
+    if (retry.current?.key !== key) retry.current={key,id:crypto.randomUUID()};
+    const request=retry.current.id;
+    void run(()=>scanPhysicalCount(session.id,location,code,mode,request),"Unidad registrada.",true);
+  }
+  async function refreshHistory() {
+    if(lock.current) return;
+    lock.current=true;setBusy(true);
+    try {
+      const result=await listPhysicalCounts();
+      if(result.data) setHistory(result.data);
+      setNotice(result.error ? {text:result.error,error:true} : null);
+    } catch { setNotice({text:"No se pudo actualizar el historial.",error:true}); }
+    finally {lock.current=false;setBusy(false);}
+  }
+  const progress=report.totals.expected ? Math.round(report.totals.matched/report.totals.expected*100) : 0;
+  return <div className="space-y-4">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div><h1 className="text-xl font-semibold text-slate-900">Conteo físico</h1>
+        <p className="text-sm text-slate-500">Control de Stock, Devoluciones y Exhibiciones · KIO37</p></div>
+      <button className={primary} disabled={busy} onClick={()=>void run(
+        open ? ()=>getPhysicalCount(open.id) : startPhysicalCount,
+        open ? "Conteo retomado." : "Conteo iniciado.")}>
+        {open ? "Retomar conteo" : "Nuevo conteo"}</button>
+    </div>
+    {notice && <div role={notice.error ? "alert" : "status"} className={"rounded-lg border px-4 py-3 text-sm "+
+      (notice.error ? "border-amber-200 bg-amber-50 text-amber-900" : "border-emerald-200 bg-emerald-50 text-emerald-800")}>{notice.text}</div>}
+    <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_250px]">
+      <div className="min-w-0 space-y-4">
+      {!session ? <section className={panel}>
+        <h2 className="font-semibold text-slate-900">Inicia un conteo</h2>
+        <p className="mt-2 text-sm text-slate-600">Se congela el inventario físico de referencia al abrir. Cuenta las tres ubicaciones y evita ventas o traslados durante la revisión. El conteo no ajusta el stock automáticamente.</p>
+      </section> : <>
+        <section className={panel}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div><p className="text-sm font-semibold text-slate-900">{session.status === "open" ? "Conteo abierto" : "Conteo cerrado"}</p>
+              <p className="text-xs text-slate-500">Corte: {date(session.created_at)} · {session.id.slice(0,8)}</p></div>
+            <span className="text-sm font-semibold text-indigo-700">{progress}% conciliado</span>
+          </div>
+          <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full bg-indigo-600" style={{width:progress+"%"}} /></div>
+          <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
+            {([
+              ["Sistema",report.totals.expected,"text-slate-900"],
+              ["Escaneados",report.totals.counted,"text-indigo-700"],
+              ["Conciliados",report.totals.matched,"text-emerald-700"],
+              ["Faltantes",report.totals.missing,"text-red-700"],
+              ["Sobrantes",report.totals.surplus,"text-amber-700"],
+            ] as const).map(([label,value,color])=><div key={label} className="rounded-lg border border-slate-100 bg-slate-50 p-3">
+              <p className="text-xs text-slate-500">{label}</p><p className={"text-xl font-semibold "+color}>{value}</p>
+            </div>)}
+          </div>
+          <p className="mt-2 text-xs text-slate-500">No identificados: {report.totals.unknown} (incluidos en sobrantes). Faltantes y sobrantes se calculan por código y ubicación, sin compensarlos.</p>
+        </section>
+        {session.status === "open" && <section className={panel}>
+          <h2 className="mb-3 text-sm font-semibold text-slate-900">Escaneo continuo</h2>
+          <form onSubmit={scan} className="space-y-3">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="space-y-1 text-xs font-medium text-slate-600">Ubicación física
+                <select value={location} disabled={busy} onChange={e=>{setLocation(e.target.value as CountLocation);input.current?.focus();}} className="block w-full rounded-lg border border-slate-200 p-2 text-sm">
+                  {COUNT_LOCATIONS.map(l=><option key={l} value={l}>{LOCATION_LABELS[l]}</option>)}
+                </select>
+              </label>
+              <label className="space-y-1 text-xs font-medium text-slate-600">Tipo de código
+                <select value={mode} disabled={busy} onChange={e=>{setMode(e.target.value as ScanMode);input.current?.focus();}} className="block w-full rounded-lg border border-slate-200 p-2 text-sm">
+                  <option value="auto">Automático</option><option value="imei">IMEI / Serie</option><option value="sku">SKU</option>
+                </select>
+              </label>
+            </div>
+            <div className="flex gap-2">
+              <input ref={input} aria-label="Código IMEI o SKU" value={code} readOnly={busy}
+                onChange={e=>{setCode(e.target.value);retry.current=null;}} maxLength={128} autoComplete="off"
+                placeholder="Escanea el IMEI o SKU y presiona Enter" className="min-w-0 flex-1 rounded-lg border border-indigo-300 px-3 py-3 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-indigo-200" />
+              <button className={primary} disabled={busy || !code.trim()} type="submit">{busy ? "Guardando…" : "Contar +1"}</button>
+            </div>
+          </form>
+          {last && <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 p-3 text-sm">
+            <div><p className="font-medium text-slate-800">{last.name}</p><p className="text-xs text-slate-500">{last.code} · {LOCATION_LABELS[last.location]} · {date(last.at)}</p></div>
+            <button className={secondary} disabled={busy} onClick={()=>void run(()=>undoPhysicalCount(session.id),"Último escaneo anulado.")}>Deshacer último</button>
+          </div>}
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <button className={secondary} disabled={busy} onClick={()=>setConfirmClose(true)}>Finalizar conteo</button>
+            {confirmClose && <div className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
+              ¿Revisaste las tres ubicaciones? El cierre será definitivo.
+              <button className={primary} disabled={busy} onClick={()=>{setConfirmClose(false);void run(()=>closePhysicalCount(session.id),"Conteo cerrado sin modificar el inventario.");}}>Confirmar cierre</button>
+              <button className={secondary} onClick={()=>setConfirmClose(false)}>Cancelar</button>
+            </div>}
+          </div>
+        </section>}
+        <section className={panel}>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-slate-900">Últimos 5 IMEI escaneados</h2>
+            <span className="text-xs text-slate-500">{recentImeis.length} / 5</span>
+          </div>
+          <div className="mt-3 divide-y divide-slate-100" aria-live="polite">
+            {recentImeis.map((s,i)=><div key={s.code} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+              <div className="min-w-0"><p className="font-medium text-slate-900">{s.name}</p>
+                <p className="break-all font-mono text-xs text-slate-600">{s.code}</p></div>
+              <div className="text-right text-xs text-slate-500">
+                <p>{i===0 ? "Más reciente · " : ""}{LOCATION_LABELS[s.location]}</p>
+                <p>{date(s.at)}{!s.known ? " · No identificado" : ""}</p>
+              </div>
+            </div>)}
+            {!recentImeis.length && <p className="py-3 text-sm text-slate-500">Todavía no hay IMEI escaneados.</p>}
+          </div>
+        </section>
+        <section className={panel}>
+          <h2 className="text-sm font-semibold text-slate-900">Conciliación por código y ubicación</h2>
+          <div className="my-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <input aria-label="Buscar producto" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar SKU, IMEI o producto" className="rounded-lg border border-slate-200 p-2 text-sm" />
+            <select aria-label="Filtrar ubicación" value={area} onChange={e=>setArea(e.target.value as CountLocation|"all")} className="rounded-lg border border-slate-200 p-2 text-sm">
+              <option value="all">Todas las ubicaciones</option>{COUNT_LOCATIONS.map(l=><option key={l} value={l}>{LOCATION_LABELS[l]}</option>)}
+            </select>
+            <select aria-label="Filtrar resultado" value={filter} onChange={e=>setFilter(e.target.value as Filter)} className="rounded-lg border border-slate-200 p-2 text-sm">
+              <option value="all">Todos los resultados</option><option value="missing">Faltantes</option><option value="surplus">Sobrantes</option><option value="matched">Conciliados</option><option value="unknown">No identificados</option>
+            </select>
+          </div>
+          <div className="max-h-[520px] overflow-auto">
+            <table className="w-full whitespace-nowrap text-left text-xs">
+              <thead className="sticky top-0 bg-slate-50 text-slate-600"><tr>{["Producto / código","Ubicación","Sistema","Físico","Diferencia"].map(h=><th className="p-2 font-semibold" key={h}>{h}</th>)}</tr></thead>
+              <tbody className="divide-y divide-slate-100">{rows.map(r=>{
+                const diff=r.counted-r.expected;
+                return <tr key={JSON.stringify([r.location,r.kind,r.code])}>
+                  <td className="p-2"><p className="font-medium text-slate-900">{r.name}</p><p className="font-mono text-slate-500">{r.kind.toUpperCase()} · {r.code}{!r.known ? " · No identificado" : ""}</p></td>
+                  <td className="p-2 text-slate-600">{LOCATION_LABELS[r.location]}</td>
+                  <td className="p-2 tabular-nums">{r.expected}</td><td className="p-2 tabular-nums">{r.counted}</td>
+                  <td className={"p-2 font-semibold tabular-nums "+(diff<0?"text-red-700":diff>0?"text-amber-700":"text-emerald-700")}>{diff>0?"+":""}{diff}</td>
+                </tr>;
+              })}</tbody>
+            </table>
+            {!rows.length && <p className="p-5 text-center text-sm text-slate-500">Sin resultados para estos filtros.</p>}
+          </div>
+        </section>
+      </>}
+      </div>
+      <aside className={panel+" h-fit"}>
+        <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-semibold text-slate-900">Historial</h2>
+          <button className="text-xs text-indigo-700 disabled:opacity-50" disabled={busy} onClick={()=>void refreshHistory()}>Actualizar</button></div>
+        <div className="mt-3 space-y-2">{history.map(h=><button key={h.id} disabled={busy}
+          className={"w-full rounded-lg border p-3 text-left text-xs "+(session?.id===h.id?"border-indigo-400 bg-indigo-50":"border-slate-200 hover:bg-slate-50")}
+          onClick={()=>{setConfirmClose(false);setCode("");retry.current=null;void run(()=>getPhysicalCount(h.id),"Conteo cargado.");}}>
+          <p className="font-semibold text-slate-900">{date(h.created_at)}</p>
+          <p className={h.status==="open"?"text-indigo-700":"text-slate-500"}>{h.status==="open"?"Abierto":"Cerrado"} · {h.id.slice(0,8)}</p>
+        </button>)}
+        {!history.length && <p className="text-sm text-slate-500">Sin conteos anteriores.</p>}</div>
+      </aside>
+    </div>
+  </div>;
+}

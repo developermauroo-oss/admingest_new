@@ -281,3 +281,8 @@ LEFT JOIN public.personas p ON p.id=zz.persona_id;
 ```
 
 No declarar la persistencia probada hasta confirmar en el proyecto Supabase correcto mediante un Owner auténtico.
+
+
+## 050 · Conteo físico
+
+Conteo independiente por IMEI/serie y SKU, limitado a Stock, Devoluciones y Exhibiciones. Incluye historial y los últimos cinco IMEI. No modifica inventario ni Kardex. En la base donde se aplicó previamente como versión 48, regularizar únicamente su registro a 50; no volver a ejecutar el DDL. En bases nuevas, aplicar `050_conteo_fisico.sql` tras las migraciones anteriores aplicables.
