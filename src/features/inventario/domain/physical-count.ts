@@ -54,3 +54,9 @@ export function reconcileCount(baseline: CountExpected[], scans: CountScan[], ag
   }), {expected:0,counted:0,matched:0,missing:0,surplus:0,unknown:0});
   return {lines, totals};
 }
+
+// Un IMEI/serie identifica una sola unidad. Los SKU pueden repetirse.
+export function findDuplicateSerial(scans: CountScan[], code: string) {
+  const normalized = code.trim().toUpperCase();
+  return scans.find(s => !s.voidedAt && s.kind === "imei" && s.code.trim().toUpperCase() === normalized);
+}

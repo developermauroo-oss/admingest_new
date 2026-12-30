@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { COUNT_LOCATIONS, LOCATION_LABELS, reconcileCount,
+import { COUNT_LOCATIONS, LOCATION_LABELS, reconcileCount, findDuplicateSerial,
   type CountHeader, type CountSession, type CountLocation, type ScanMode,
 } from "@/features/inventario/domain/physical-count";
 import { startPhysicalCount, getPhysicalCount, scanPhysicalCount, undoPhysicalCount,
@@ -26,6 +26,7 @@ export function PhysicalCountView({initialHistory,initialError}:{
   const [busy,setBusy] = useState(false);
   const [notice,setNotice] = useState<{text:string;error:boolean}|null>(
     initialError ? {text:initialError,error:true} : null);
+  const [duplicate,setDuplicate] = useState<string|null>(null);
   const [confirmClose,setConfirmClose] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const tableScroll = useRef<HTMLDivElement>(null);
@@ -55,6 +56,7 @@ export function PhysicalCountView({initialHistory,initialError}:{
   useEffect(() => { if (session?.status === "open" && last?.id && tableScroll.current) tableScroll.current.scrollTop = 0; },[last?.id,session?.status]);
   function accept(data:CountSession) {
     setSession(data);
+    setDuplicate(null);
     const header:CountHeader = {id:data.id,status:data.status,created_at:data.created_at,closed_at:data.closed_at};
     setHistory(prev => [header,...prev.filter(h => h.id !== data.id)]
       .sort((a,b)=>b.created_at.localeCompare(a.created_at)));
@@ -65,7 +67,9 @@ export function PhysicalCountView({initialHistory,initialError}:{
     try {
       const result = await action();
       if (!result.data) {
-        setNotice({text:result.error ?? "No se pudo completar la operación.",error:true});
+        if (clear && result.error?.startsWith("Código ya escaneado")) {
+          setDuplicate(code.trim().toUpperCase()); setCode(""); retry.current=null; setNotice(null);
+        } else setNotice({text:result.error ?? "No se pudo completar la operación.",error:true});
         return;
       }
       accept(result.data);
@@ -87,7 +91,13 @@ export function PhysicalCountView({initialHistory,initialError}:{
   function scan(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!session || session.status !== "open" || !code.trim() || lock.current) return;
-    const key=JSON.stringify([session.id,mode,code.trim().toUpperCase()]);
+    const normalized=code.trim().toUpperCase();
+    if (findDuplicateSerial(session.scans,normalized)) {
+      setDuplicate(normalized); setNotice(null); setCode(""); retry.current=null;
+      input.current?.focus(); return;
+    }
+    setDuplicate(null);
+    const key=JSON.stringify([session.id,mode,normalized]);
     if (retry.current?.key !== key) retry.current={key,id:crypto.randomUUID()};
     const request=retry.current.id;
     void run(()=>scanPhysicalCount(session.id,code,mode,request),"Unidad registrada.",true);
@@ -158,6 +168,10 @@ export function PhysicalCountView({initialHistory,initialError}:{
               <button className={primary} disabled={busy || !code.trim()} type="submit">{busy ? "Guardando…" : "Contar +1"}</button>
             </div>
           </form>
+          {duplicate && <div role="alert" className="mt-3 flex items-start justify-between gap-3 rounded-lg border-2 border-red-300 bg-red-50 px-4 py-3 text-red-800">
+            <div><p className="font-semibold text-sm">Código ya escaneado — duplicado</p><p className="mt-1 break-all font-mono text-xs">{duplicate}</p><p className="mt-1 text-xs">No se agregó ninguna unidad. Continúa con el siguiente equipo.</p></div>
+            <button type="button" aria-label="Cerrar alerta de duplicado" className="px-2 text-lg leading-none" onClick={()=>{setDuplicate(null);input.current?.focus();}}>×</button>
+          </div>}
           {last && <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 p-3 text-sm">
             <div><p className="font-medium text-slate-800">{last.name}</p><p className="text-xs text-slate-500">{last.code} · {date(last.at)}</p></div>
             <button className={secondary} disabled={busy} onClick={()=>void run(()=>undoPhysicalCount(session.id),"Último escaneo anulado.")}>Deshacer último</button>

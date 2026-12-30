@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { reconcileCount } from "../src/features/inventario/domain/physical-count.ts";
+import { reconcileCount, findDuplicateSerial } from "../src/features/inventario/domain/physical-count.ts";
 const e=(code,kind,location,expected)=>({code,sku:code,name:code,kind,location,expected});
 const s=(id,code,kind,location,extra={})=>({id,code,sku:code,name:code,kind,location,known:true,at:"2026-12-27T15:00:00Z",...extra});
 test("SKU repetido suma unidades y no compensa faltantes con sobrantes",()=>{
@@ -35,4 +35,12 @@ test("conciliación abierta agrupa códigos de distintas ubicaciones", () => {
   const live=reconcileCount(base,scans,true);
   assert.equal(live.lines.length,1); assert.equal(live.lines[0].expected,3); assert.equal(live.totals.matched,1);
   const final=reconcileCount(base,scans); assert.equal(final.lines.length,3); assert.equal(final.lines.find(r=>r.location==="sin_ubicacion").counted,1);
+});
+
+
+test("duplicados: solo series activas, normalizadas; SKU y anulados permitidos", () => {
+  const scan={id:"1",code:"SERIE-1",sku:"SKU-1",name:"Equipo",kind:"imei",location:"stock",known:true,at:"2026-12-30"};
+  assert.equal(findDuplicateSerial([scan]," serie-1 ")?.id,"1");
+  assert.equal(findDuplicateSerial([{...scan,voidedAt:"2026-12-30"}],"SERIE-1"),undefined);
+  assert.equal(findDuplicateSerial([{...scan,kind:"sku",code:"SKU-1"}],"SKU-1"),undefined);
 });

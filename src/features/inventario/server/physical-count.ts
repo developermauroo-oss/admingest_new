@@ -6,7 +6,7 @@ import type { CountHeader, CountSession, ScanMode } from "@/features/inventario/
 const messages: Record<string,string> = {
   NO_SNAPSHOT: "No hay un inventario aplicado. Carga el inventario antes de iniciar.",
   COUNT_NOT_OPEN: "El conteo ya está cerrado o no tienes acceso.",
-  DUPLICATE_IMEI: "Este IMEI ya se contó en esta sesión. No se agregó otra unidad.",
+  DUPLICATE_IMEI: "Código ya escaneado — duplicado. No se agregó ninguna unidad.",
   SERIAL_REQUIRED: "Este producto requiere su IMEI o serie individual, no el SKU.",
   USE_IMEI: "El código corresponde a una serie. Usa modo IMEI o Automático.",
   USE_SKU: "El código corresponde a un SKU. Usa modo SKU o Automático.",
