@@ -27,3 +27,12 @@ test("distingue códigos iguales de diferentes tipos y conserva ceros iniciales"
   assert.equal(result.totals.matched,1);
   assert.equal(result.totals.missing,1);
 });
+
+
+test("conciliación abierta agrupa códigos de distintas ubicaciones", () => {
+  const base=[{code:"SKU-X",sku:"SKU-X",name:"Accesorio",kind:"sku",location:"stock",expected:1},{code:"SKU-X",sku:"SKU-X",name:"Accesorio",kind:"sku",location:"exhibiciones",expected:2}];
+  const scans=[{id:"1",code:"SKU-X",sku:"SKU-X",name:"Accesorio",kind:"sku",location:"sin_ubicacion",known:true,at:"2026-12-30"}];
+  const live=reconcileCount(base,scans,true);
+  assert.equal(live.lines.length,1); assert.equal(live.lines[0].expected,3); assert.equal(live.totals.matched,1);
+  const final=reconcileCount(base,scans); assert.equal(final.lines.length,3); assert.equal(final.lines.find(r=>r.location==="sin_ubicacion").counted,1);
+});

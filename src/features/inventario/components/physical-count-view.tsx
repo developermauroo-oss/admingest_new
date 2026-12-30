@@ -18,7 +18,6 @@ export function PhysicalCountView({initialHistory,initialError}:{
 }) {
   const [history,setHistory] = useState(initialHistory);
   const [session,setSession] = useState<CountSession|null>(null);
-  const [location,setLocation] = useState<CountLocation>("stock");
   const [mode,setMode] = useState<ScanMode>("auto");
   const [code,setCode] = useState("");
   const [filter,setFilter] = useState<Filter>("all");
@@ -31,17 +30,17 @@ export function PhysicalCountView({initialHistory,initialError}:{
   const input = useRef<HTMLInputElement>(null);
   const lock = useRef(false);
   const retry = useRef<{key:string;id:string}|null>(null);
-  const report = useMemo(() => reconcileCount(session?.baseline ?? [],session?.scans ?? []),[session]);
+  const report = useMemo(() => reconcileCount(session?.baseline ?? [],session?.scans ?? [],session?.status === "open"),[session]);
   const last = session?.scans.filter(s => !s.voidedAt).at(-1);
   const recentImeis = (session?.scans ?? []).filter(s => !s.voidedAt && s.kind === "imei").slice(-5).reverse();
   const rows = useMemo(() => report.lines.filter(r => {
-    if (area !== "all" && r.location !== area) return false;
+    if (session?.status === "closed" && area !== "all" && r.location !== area) return false;
     if (filter === "missing" && r.counted >= r.expected) return false;
     if (filter === "surplus" && r.counted <= r.expected) return false;
     if (filter === "matched" && r.counted !== r.expected) return false;
     if (filter === "unknown" && r.known) return false;
     return [r.code,r.sku,r.name].some(v => v?.toUpperCase().includes(search.trim().toUpperCase()));
-  }),[report,area,filter,search]);
+  }).sort((a,b)=>session?.status === "closed" ? COUNT_LOCATIONS.indexOf(a.location)-COUNT_LOCATIONS.indexOf(b.location) : Number(b.code===last?.code && b.kind===last?.kind)-Number(a.code===last?.code && a.kind===last?.kind)),[report,area,filter,search,session?.status,last?.code,last?.kind]);
   const open = history.find(h => h.status === "open");
   useEffect(() => {
     if (session?.status === "open") input.current?.focus();
@@ -62,13 +61,13 @@ export function PhysicalCountView({initialHistory,initialError}:{
         return;
       }
       accept(result.data);
-      if (clear) { setCode(""); retry.current=null; }
+      if (clear) { setCode(""); retry.current=null; setFilter("all"); setSearch(""); setArea("all"); }
       if (clear) {
         const scan=result.data.scans.filter(s=>!s.voidedAt).at(-1);
-        const line=scan && reconcileCount(result.data.baseline,result.data.scans).lines.find(r=>
-          r.code===scan.code && r.kind===scan.kind && r.location===scan.location);
+        const line=scan && reconcileCount(result.data.baseline,result.data.scans,true).lines.find(r=>
+          r.code===scan.code && r.kind===scan.kind);
         setNotice({text:!scan?.known ? "Unidad no identificada registrada como incidencia."
-          : line && line.counted>line.expected ? "Unidad registrada. Sobrante en esta ubicación."
+          : line && line.counted>line.expected ? "Unidad registrada. Sobrante respecto al total del sistema."
           : success,error:!scan?.known || Boolean(line && line.counted>line.expected)});
       } else setNotice({text:success,error:false});
     } catch {
@@ -80,10 +79,10 @@ export function PhysicalCountView({initialHistory,initialError}:{
   function scan(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!session || session.status !== "open" || !code.trim() || lock.current) return;
-    const key=JSON.stringify([session.id,location,mode,code.trim().toUpperCase()]);
+    const key=JSON.stringify([session.id,mode,code.trim().toUpperCase()]);
     if (retry.current?.key !== key) retry.current={key,id:crypto.randomUUID()};
     const request=retry.current.id;
-    void run(()=>scanPhysicalCount(session.id,location,code,mode,request),"Unidad registrada.",true);
+    void run(()=>scanPhysicalCount(session.id,code,mode,request),"Unidad registrada.",true);
   }
   async function refreshHistory() {
     if(lock.current) return;
@@ -131,17 +130,13 @@ export function PhysicalCountView({initialHistory,initialError}:{
               <p className="text-xs text-slate-500">{label}</p><p className={"text-xl font-semibold "+color}>{value}</p>
             </div>)}
           </div>
-          <p className="mt-2 text-xs text-slate-500">No identificados: {report.totals.unknown} (incluidos en sobrantes). Faltantes y sobrantes se calculan por código y ubicación, sin compensarlos.</p>
+          <p className="mt-2 text-xs text-slate-500">No identificados: {report.totals.unknown} (incluidos en sobrantes). {session.status === "open" ? "Conciliación en tiempo real por código, sin separar ubicaciones." : "Reporte por ubicación de referencia; los códigos sin ubicación única se muestran aparte."}</p>
         </section>
         {session.status === "open" && <section className={panel}>
           <h2 className="mb-3 text-sm font-semibold text-slate-900">Escaneo continuo</h2>
           <form onSubmit={scan} className="space-y-3">
             <div className="grid gap-3 sm:grid-cols-2">
-              <label className="space-y-1 text-xs font-medium text-slate-600">Ubicación física
-                <select value={location} disabled={busy} onChange={e=>{setLocation(e.target.value as CountLocation);input.current?.focus();}} className="block w-full rounded-lg border border-slate-200 p-2 text-sm">
-                  {COUNT_LOCATIONS.map(l=><option key={l} value={l}>{LOCATION_LABELS[l]}</option>)}
-                </select>
-              </label>
+              <p className="self-center text-xs text-slate-600">Ubicación automática según inventario de referencia. No necesitas seleccionarla.</p>
               <label className="space-y-1 text-xs font-medium text-slate-600">Tipo de código
                 <select value={mode} disabled={busy} onChange={e=>{setMode(e.target.value as ScanMode);input.current?.focus();}} className="block w-full rounded-lg border border-slate-200 p-2 text-sm">
                   <option value="auto">Automático</option><option value="imei">IMEI / Serie</option><option value="sku">SKU</option>
@@ -186,24 +181,28 @@ export function PhysicalCountView({initialHistory,initialError}:{
           </div>
         </section>
         <section className={panel}>
-          <h2 className="text-sm font-semibold text-slate-900">Conciliación por código y ubicación</h2>
+          <h2 className="text-sm font-semibold text-slate-900">{session.status === "open" ? "Conciliación en tiempo real" : "Reporte final por almacén"}</h2>
+          {session.status === "closed" && <p className="mt-2 text-xs text-slate-500">La ubicación corresponde al sistema, no verifica la ubicación física. Los códigos sin coincidencia única no se asignan arbitrariamente.</p>}
           <div className="my-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
             <input aria-label="Buscar producto" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar SKU, IMEI o producto" className="rounded-lg border border-slate-200 p-2 text-sm" />
-            <select aria-label="Filtrar ubicación" value={area} onChange={e=>setArea(e.target.value as CountLocation|"all")} className="rounded-lg border border-slate-200 p-2 text-sm">
+            {session.status === "closed" && <select aria-label="Filtrar ubicación" value={area} onChange={e=>setArea(e.target.value as CountLocation|"all")} className="rounded-lg border border-slate-200 p-2 text-sm">
               <option value="all">Todas las ubicaciones</option>{COUNT_LOCATIONS.map(l=><option key={l} value={l}>{LOCATION_LABELS[l]}</option>)}
-            </select>
+            </select>}
             <select aria-label="Filtrar resultado" value={filter} onChange={e=>setFilter(e.target.value as Filter)} className="rounded-lg border border-slate-200 p-2 text-sm">
               <option value="all">Todos los resultados</option><option value="missing">Faltantes</option><option value="surplus">Sobrantes</option><option value="matched">Conciliados</option><option value="unknown">No identificados</option>
             </select>
           </div>
+          <p className="mb-2 text-xs text-slate-500">Verde: conciliado · Azul: parcial · Ámbar: sobrante · Borde índigo: último escaneo.</p>
           <div className="max-h-[520px] overflow-auto">
             <table className="w-full whitespace-nowrap text-left text-xs">
-              <thead className="sticky top-0 bg-slate-50 text-slate-600"><tr>{["Producto / código","Ubicación","Sistema","Físico","Diferencia"].map(h=><th className="p-2 font-semibold" key={h}>{h}</th>)}</tr></thead>
+              <thead className="sticky top-0 bg-slate-50 text-slate-600"><tr>{["Producto / código",...(session.status === "closed" ? ["Ubicación"] : []),"Sistema","Físico","Diferencia"].map(h=><th className="p-2 font-semibold" key={h}>{h}</th>)}</tr></thead>
               <tbody className="divide-y divide-slate-100">{rows.map(r=>{
                 const diff=r.counted-r.expected;
-                return <tr key={JSON.stringify([r.location,r.kind,r.code])}>
+                const highlighted=session.status==="open" && r.code===last?.code && r.kind===last?.kind;
+                const color=r.counted===0 ? "" : diff>0 ? "bg-amber-50" : diff===0 ? "bg-emerald-50" : "bg-sky-50";
+                return <tr key={JSON.stringify([r.location,r.kind,r.code])} className={color+(highlighted?" ring-2 ring-inset ring-indigo-500":"")}>
                   <td className="p-2"><p className="font-medium text-slate-900">{r.name}</p><p className="font-mono text-slate-500">{r.kind.toUpperCase()} · {r.code}{!r.known ? " · No identificado" : ""}</p></td>
-                  <td className="p-2 text-slate-600">{LOCATION_LABELS[r.location]}</td>
+                  {session.status === "closed" && <td className="p-2 text-slate-600">{LOCATION_LABELS[r.location]}</td>}
                   <td className="p-2 tabular-nums">{r.expected}</td><td className="p-2 tabular-nums">{r.counted}</td>
                   <td className={"p-2 font-semibold tabular-nums "+(diff<0?"text-red-700":diff>0?"text-amber-700":"text-emerald-700")}>{diff>0?"+":""}{diff}</td>
                 </tr>;

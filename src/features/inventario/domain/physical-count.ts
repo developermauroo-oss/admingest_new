@@ -1,7 +1,7 @@
-export const COUNT_LOCATIONS = ["stock", "devoluciones", "exhibiciones"] as const;
+export const COUNT_LOCATIONS = ["stock", "devoluciones", "exhibiciones", "sin_ubicacion"] as const;
 export type CountLocation = typeof COUNT_LOCATIONS[number];
 export const LOCATION_LABELS: Record<CountLocation, string> = {
-  stock: "Stock", devoluciones: "Devoluciones", exhibiciones: "Exhibiciones",
+  stock: "Stock", devoluciones: "Devoluciones", exhibiciones: "Exhibiciones", sin_ubicacion: "Sin ubicación asignable",
 };
 export type ScanKind = "imei" | "sku";
 export type ScanMode = ScanKind | "auto";
@@ -24,10 +24,10 @@ export type CountLine = {
   code: string; sku: string | null; name: string; kind: ScanKind;
   location: CountLocation; expected: number; counted: number; known: boolean;
 };
-export function reconcileCount(baseline: CountExpected[], scans: CountScan[]) {
+export function reconcileCount(baseline: CountExpected[], scans: CountScan[], aggregate = false) {
   const rows = new Map<string, CountLine>();
   const key = (v: {location: CountLocation; kind: ScanKind; code: string}) =>
-    JSON.stringify([v.location, v.kind, v.code]);
+    JSON.stringify([aggregate ? "all" : v.location, v.kind, v.code]);
   for (const e of baseline) {
     const k = key(e);
     const prev = rows.get(k);

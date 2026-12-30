@@ -1,7 +1,7 @@
 "use server";
 
 import { createClient } from "@/lib/supabase/server";
-import type { CountHeader, CountSession, CountLocation, ScanMode } from "@/features/inventario/domain/physical-count";
+import type { CountHeader, CountSession, ScanMode } from "@/features/inventario/domain/physical-count";
 
 const messages: Record<string,string> = {
   NO_SNAPSHOT: "No hay un inventario aplicado. Carga el inventario antes de iniciar.",
@@ -19,7 +19,7 @@ const messages: Record<string,string> = {
 function errorText(error: {message:string;code?:string}) {
   if (error.code === "23505") return "Ya tienes un conteo abierto. Retómalo desde el historial.";
   if (error.code === "42P01" || error.code === "PGRST205" || error.code === "PGRST202")
-    return "El módulo requiere el SQL 050 en la base de datos de este entorno.";
+    return "El módulo requiere el SQL 050/051 en la base de datos de este entorno.";
   return messages[error.message] ?? "No se pudo guardar o consultar el conteo. Verifica la conexión.";
 }
 type Result<T> = {data:T;error:null} | {data:null;error:string};
@@ -41,10 +41,10 @@ export async function startPhysicalCount(): Promise<Result<CountSession>> {
   if (error) return {data:null,error:errorText(error)};
   return getPhysicalCount(String(data));
 }
-export async function scanPhysicalCount(id:string, location:CountLocation, code:string, mode:ScanMode, request:string): Promise<Result<CountSession>> {
+export async function scanPhysicalCount(id:string, code:string, mode:ScanMode, request:string): Promise<Result<CountSession>> {
   const db = await createClient();
-  const {error} = await db.rpc("scan_inventory_physical_count",{
-    p_id:id,p_location:location,p_code:code,p_mode:mode,p_request:request,
+  const {error} = await db.rpc("scan_inventory_physical_count_auto",{
+    p_id:id,p_code:code,p_mode:mode,p_request:request,
   });
   if (error) return {data:null,error:errorText(error)};
   return getPhysicalCount(id);
