@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { COUNT_LOCATIONS, LOCATION_LABELS, reconcileCount, findDuplicateSerial, optimisticPhysicalScans, mergePhysicalScans,
+import { COUNT_LOCATIONS, LOCATION_LABELS, reconcileCount, reconcileProducts, findDuplicateSerial, optimisticPhysicalScans, mergePhysicalScans,
   type CountHeader, type CountSession, type CountLocation, type ScanMode, type PendingPhysicalScan, type CountScan,
 } from "@/features/inventario/domain/physical-count";
 import { startPhysicalCount, getPhysicalCount, syncPhysicalScans, undoPhysicalCount,
@@ -22,6 +22,7 @@ export function PhysicalCountView({initialHistory,initialError}:{
   const [session,setSession] = useState<CountSession|null>(null);
   const [mode,setMode] = useState<ScanMode>("auto");
   const [filter,setFilter] = useState<Filter>("all");
+  const [productSearch,setProductSearch] = useState("");
   const [area,setArea] = useState<CountLocation|"all">("all");
   const [search,setSearch] = useState("");
   const [busy,setBusy] = useState(false);
@@ -105,7 +106,11 @@ export function PhysicalCountView({initialHistory,initialError}:{
     }catch{setStorageError("No se pudo actualizar la cola local. Revisa el almacenamiento del navegador.");}
   }
   const report = useMemo(() => reconcileCount(session?.baseline ?? [],previewScans,session?.status === "open"),[session,previewScans]);
-  const globalTotals = useMemo(() => reconcileCount(session?.baseline ?? [],previewScans,true).totals,[session,previewScans]);
+  const globalReport = useMemo(() => reconcileCount(session?.baseline ?? [],previewScans,true),[session,previewScans]);
+  const globalTotals = globalReport.totals;
+  const productRows = useMemo(()=>reconcileProducts(globalReport.lines).filter(row=>
+    [row.name,row.sku??""].some(value=>value.toUpperCase().includes(productSearch.trim().toUpperCase()))
+  ),[globalReport,productSearch]);
   const last = previewScans.filter(s => !s.voidedAt).at(-1);
   const recentImeis = previewScans.filter(s => !s.voidedAt && s.kind === "imei").slice(-5).reverse();
   const rows = useMemo(() => report.lines.filter(r => {
@@ -291,7 +296,41 @@ export function PhysicalCountView({initialHistory,initialError}:{
           </div>
         </section>
         <section className={panel}>
-          <h2 className="text-sm font-semibold text-slate-900">{session.status === "open" ? "Conciliación en tiempo real" : "Reporte final por almacén"}</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div><h2 className="text-sm font-semibold text-slate-900">Conciliación por producto</h2>
+              <p className="mt-1 text-xs text-slate-500">Una fila por SKU y variante · todas las ubicaciones · avance por unidades.</p></div>
+            <span className="text-xs font-medium text-slate-600">{productRows.length} productos</span>
+          </div>
+          <input aria-label="Buscar producto agrupado" value={productSearch} onChange={e=>setProductSearch(e.target.value)}
+            placeholder="Buscar modelo, color, capacidad o SKU" className="my-3 w-full rounded-lg border border-slate-200 p-2 text-sm" />
+          <div className="max-h-[420px] overflow-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="sticky top-0 bg-slate-50 text-slate-600"><tr>
+                {["Producto / SKU","Sistema","Contadas","Faltan","Sobran","Avance"].map(h=><th key={h} className="whitespace-nowrap p-2 font-semibold">{h}</th>)}
+              </tr></thead>
+              <tbody className="divide-y divide-slate-100">{productRows.map(r=>{
+                const percent=r.expected ? Math.round(r.matched/r.expected*100) : 0;
+                const complete=r.expected>0 && r.missing===0 && r.surplus===0;
+                const color=r.surplus>0?"bg-amber-50":complete?"bg-emerald-50":r.counted>0?"bg-sky-50":"";
+                const bar=r.surplus>0?"bg-amber-500":complete?"bg-emerald-500":"bg-sky-500";
+                return <tr key={r.key} className={color}>
+                  <td className="min-w-[180px] p-2"><p className="font-medium text-slate-900">{r.name}</p>
+                    <p className="break-all font-mono text-slate-500">{r.sku??"Sin SKU"}{!r.known?" · No identificado":""}</p></td>
+                  <td className="p-2 tabular-nums">{r.expected}</td>
+                  <td className="p-2 font-semibold tabular-nums">{r.counted}</td>
+                  <td className={"p-2 tabular-nums "+(r.missing?"text-red-700":"text-slate-400")}>{r.missing}</td>
+                  <td className={"p-2 tabular-nums "+(r.surplus?"text-amber-700":"text-slate-400")}>{r.surplus}</td>
+                  <td className="min-w-[100px] p-2"><p className="font-semibold tabular-nums">{r.expected?percent+"%":"Sobrante"}</p>
+                    <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-200"><div className={"h-full "+bar} style={{width:percent+"%"}} /></div></td>
+                </tr>;
+              })}</tbody>
+            </table>
+            {!productRows.length && <p className="p-4 text-center text-sm text-slate-500">Sin productos para mostrar.</p>}
+          </div>
+          <p className="mt-2 text-xs text-slate-500">Verde: conciliado · Azul: parcial · Ámbar: sobrantes. Los conciliados pasan al final. El avance exige los IMEI correctos, no solo igual cantidad.</p>
+        </section>
+        <section className={panel}>
+          <h2 className="text-sm font-semibold text-slate-900">{session.status === "open" ? "Conciliación unitaria por IMEI / SKU" : "Reporte final por almacén"}</h2>
           {session.status === "closed" && <p className="mt-2 text-xs text-slate-500">La ubicación corresponde al sistema, no verifica la ubicación física. Los indicadores superiores concilian por código; el desglose por almacén puede mostrar diferencias sin resolver si hay códigos sin ubicación única.</p>}
           <div className="my-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
             <input aria-label="Buscar producto" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar SKU, IMEI o producto" className="rounded-lg border border-slate-200 p-2 text-sm" />

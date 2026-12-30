@@ -91,3 +91,30 @@ export function optimisticPhysicalScans(session: CountSession, pending: PendingP
   }
   return result;
 }
+
+export type ProductCountLine = {
+  key: string; sku: string | null; name: string; expected: number; counted: number;
+  matched: number; missing: number; surplus: number; known: boolean;
+};
+
+// Agrupar por SKU exacto (variante), sin compensar IMEI faltantes con series sobrantes.
+export function reconcileProducts(lines: CountLine[]): ProductCountLine[] {
+  const products = new Map<string, ProductCountLine>();
+  for (const line of lines) {
+    const key = line.known && line.sku
+      ? JSON.stringify(["sku",line.sku])
+      : JSON.stringify(["unknown",line.kind,line.code]);
+    const row = products.get(key) ?? {
+      key,sku:line.sku,name:line.name,expected:0,counted:0,matched:0,missing:0,surplus:0,known:line.known,
+    };
+    row.expected += line.expected;
+    row.counted += line.counted;
+    row.matched += Math.min(line.expected,line.counted);
+    row.missing += Math.max(line.expected-line.counted,0);
+    row.surplus += Math.max(line.counted-line.expected,0);
+    products.set(key,row);
+  }
+  const priority = (row:ProductCountLine) => row.surplus>0 ? 1 : row.missing>0 ? 0 : 2;
+  return [...products.values()].sort((a,b)=>priority(a)-priority(b) ||
+    a.name.localeCompare(b.name,"es") || (a.sku??"").localeCompare(b.sku??""));
+}

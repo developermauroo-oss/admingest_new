@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { reconcileCount, findDuplicateSerial, previewPhysicalScan, optimisticPhysicalScans, mergePhysicalScans } from "../src/features/inventario/domain/physical-count.ts";
+import { reconcileCount, findDuplicateSerial, previewPhysicalScan, optimisticPhysicalScans, mergePhysicalScans, reconcileProducts } from "../src/features/inventario/domain/physical-count.ts";
 const e=(code,kind,location,expected)=>({code,sku:code,name:code,kind,location,expected});
 const s=(id,code,kind,location,extra={})=>({id,code,sku:code,name:code,kind,location,known:true,at:"2026-12-27T15:00:00Z",...extra});
 test("SKU repetido suma unidades y no compensa faltantes con sobrantes",()=>{
@@ -54,4 +54,26 @@ test("previsualización inmediata sin duplicar solicitudes confirmadas ni IMEI",
   assert.equal(optimistic.find(x=>x.id==="a").location,"exhibiciones");
   assert.equal(previewPhysicalScan(session.baseline,p("z","IMEI","sku")),null);
   assert.equal(mergePhysicalScans(optimistic,[{...optimistic[0],voidedAt:"2026-12-30"}]).length,4);
+});
+
+test("resumen por variante: agrupa IMEI y conserva las diferencias de identidad",()=>{
+  const base=[{...e("I1","imei","stock",1),sku:"S26-512-BLACK",name:"S26 Ultra 512 GB Negro"},
+    {...e("I2","imei","exhibiciones",1),sku:"S26-512-BLACK",name:"S26 Ultra 512 GB Negro"},
+    {...e("I3","imei","stock",1),sku:"S26-512-BLUE",name:"S26 Ultra 512 GB Azul"}];
+  const scans=[s("1","I1","imei","stock",{sku:"S26-512-BLACK"}),s("2","OTHER","imei","sin_ubicacion",{sku:"S26-512-BLACK",name:"S26 Ultra 512 GB Negro"})];
+  const rows=reconcileProducts(reconcileCount(base,scans,true).lines);
+  const black=rows.find(r=>r.sku==="S26-512-BLACK");
+  assert.equal(rows.length,2);
+  assert.deepEqual([black.expected,black.counted,black.matched,black.missing,black.surplus],[2,2,1,1,1]);
+  const complete=reconcileProducts(reconcileCount(base,[scans[0],s("3","I2","imei","exhibiciones",{sku:"S26-512-BLACK"})],true).lines);
+  assert.equal(complete.at(-1).sku,"S26-512-BLACK");
+  assert.equal(complete.at(-1).matched,2);
+});
+test("resumen de SKU repetidos y códigos desconocidos no mezcla variantes",()=>{
+  const base=[e("ACC","sku","stock",3)];
+  const scans=[s("1","ACC","sku","stock"),s("2","ACC","sku","stock"),s("3","X","imei","sin_ubicacion",{known:false,sku:null}),s("4","Y","imei","sin_ubicacion",{known:false,sku:null})];
+  const rows=reconcileProducts(reconcileCount(base,scans,true).lines);
+  assert.equal(rows.length,3);
+  assert.equal(rows.find(r=>r.sku==="ACC").counted,2);
+  assert.equal(rows.find(r=>r.sku==="ACC").missing,1);
 });
