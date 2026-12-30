@@ -355,23 +355,6 @@ export function PhysicalCountView({initialHistory,initialError}:{
           </div>
         </section>}
         <section className={panel}>
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-slate-900">Últimos 5 IMEI escaneados</h2>
-            <span className="text-xs text-slate-500">{recentImeis.length} / 5</span>
-          </div>
-          <div className="mt-3 divide-y divide-slate-100" aria-live="polite">
-            {recentImeis.map((s,i)=><div key={s.code} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-              <div className="min-w-0"><p className="font-medium text-slate-900">{s.name}</p>
-                <p className="break-all font-mono text-xs text-slate-600">{s.code}</p></div>
-              <div className="text-right text-xs text-slate-500">
-                <p>{i===0 ? "Más reciente" : ""}{session.status==="closed" ? " · "+LOCATION_LABELS[s.location] : ""}</p>
-                <p>{date(s.at)}{queue.some(item=>item.id===s.id) ? " · Por sincronizar" : ""}{!s.known ? " · No identificado" : ""}</p>
-              </div>
-            </div>)}
-            {!recentImeis.length && <p className="py-3 text-sm text-slate-500">Todavía no hay IMEI escaneados.</p>}
-          </div>
-        </section>
-        <section className={panel}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div><h2 className="text-sm font-semibold text-slate-900">Conciliación por producto</h2>
               <p className="mt-1 text-xs text-slate-500">Una fila por SKU y variante · todas las ubicaciones · avance por unidades.</p></div>
@@ -438,7 +421,8 @@ export function PhysicalCountView({initialHistory,initialError}:{
         </section>
       </>}
       </div>
-      <aside className={panel+" h-fit"}>
+      <aside className="min-w-0 space-y-4 self-start">
+      <section className={panel}>
         <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-semibold text-slate-900">Historial</h2>
           <button className="text-xs text-indigo-700 disabled:opacity-50" disabled={blocked} onClick={()=>void refreshHistory()}>Actualizar</button></div>
         <div className="mt-3 space-y-2">{history.map(h=><button key={h.id} disabled={blocked}
@@ -448,6 +432,24 @@ export function PhysicalCountView({initialHistory,initialError}:{
           <p className={h.status==="open"?"text-indigo-700":"text-slate-500"}>{h.status==="open"?"Abierto":"Cerrado"} · {h.id.slice(0,8)}</p>
         </button>)}
         {!history.length && <p className="text-sm text-slate-500">Sin conteos anteriores.</p>}</div>
+      </section>
+        {session && <section className={panel}>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-slate-900">Últimos 5 IMEI escaneados</h2>
+            <span className="text-xs text-slate-500">{recentImeis.length} / 5</span>
+          </div>
+          <div className="mt-3 divide-y divide-slate-100" aria-live="polite">
+            {recentImeis.map((s,i)=><div key={s.code} className="space-y-1 py-2 text-sm">
+              <div className="min-w-0"><p className="font-medium text-slate-900">{s.name}</p>
+                <p className="break-all font-mono text-xs text-slate-600">{s.code}</p></div>
+              <div className="text-xs text-slate-500">
+                <p>{i===0 ? "Más reciente" : ""}{session.status==="closed" ? " · "+LOCATION_LABELS[s.location] : ""}</p>
+                <p>{date(s.at)}{queue.some(item=>item.id===s.id) ? " · Por sincronizar" : ""}{!s.known ? " · No identificado" : ""}</p>
+              </div>
+            </div>)}
+            {!recentImeis.length && <p className="py-3 text-sm text-slate-500">Todavía no hay IMEI escaneados.</p>}
+          </div>
+        </section>}
       </aside>
     </div>
   </div>;
