@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { COUNT_LOCATIONS, LOCATION_LABELS, reconcileCount,
   type CountHeader, type CountSession, type CountLocation, type ScanMode,
 } from "@/features/inventario/domain/physical-count";
@@ -28,9 +28,11 @@ export function PhysicalCountView({initialHistory,initialError}:{
     initialError ? {text:initialError,error:true} : null);
   const [confirmClose,setConfirmClose] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const tableScroll = useRef<HTMLDivElement>(null);
   const lock = useRef(false);
   const retry = useRef<{key:string;id:string}|null>(null);
   const report = useMemo(() => reconcileCount(session?.baseline ?? [],session?.scans ?? [],session?.status === "open"),[session]);
+  const globalTotals = useMemo(() => reconcileCount(session?.baseline ?? [],session?.scans ?? [],true).totals,[session]);
   const last = session?.scans.filter(s => !s.voidedAt).at(-1);
   const recentImeis = (session?.scans ?? []).filter(s => !s.voidedAt && s.kind === "imei").slice(-5).reverse();
   const rows = useMemo(() => report.lines.filter(r => {
@@ -45,6 +47,7 @@ export function PhysicalCountView({initialHistory,initialError}:{
   useEffect(() => {
     if (session?.status === "open") input.current?.focus();
   },[session?.id,session?.status]);
+  useEffect(() => { if (session?.status === "open" && last?.id && tableScroll.current) tableScroll.current.scrollTop = 0; },[last?.id,session?.status]);
   function accept(data:CountSession) {
     setSession(data);
     const header:CountHeader = {id:data.id,status:data.status,created_at:data.created_at,closed_at:data.closed_at};
@@ -94,7 +97,7 @@ export function PhysicalCountView({initialHistory,initialError}:{
     } catch { setNotice({text:"No se pudo actualizar el historial.",error:true}); }
     finally {lock.current=false;setBusy(false);}
   }
-  const progress=report.totals.expected ? Math.round(report.totals.matched/report.totals.expected*100) : 0;
+  const progress=globalTotals.expected ? Math.round(globalTotals.matched/globalTotals.expected*100) : 0;
   return <div className="space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><h1 className="text-xl font-semibold text-slate-900">Conteo físico</h1>
@@ -121,16 +124,16 @@ export function PhysicalCountView({initialHistory,initialError}:{
           <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full bg-indigo-600" style={{width:progress+"%"}} /></div>
           <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
             {([
-              ["Sistema",report.totals.expected,"text-slate-900"],
-              ["Escaneados",report.totals.counted,"text-indigo-700"],
-              ["Conciliados",report.totals.matched,"text-emerald-700"],
-              ["Faltantes",report.totals.missing,"text-red-700"],
-              ["Sobrantes",report.totals.surplus,"text-amber-700"],
+              ["Sistema",globalTotals.expected,"text-slate-900"],
+              ["Escaneados",globalTotals.counted,"text-indigo-700"],
+              ["Conciliados",globalTotals.matched,"text-emerald-700"],
+              ["Faltantes",globalTotals.missing,"text-red-700"],
+              ["Sobrantes",globalTotals.surplus,"text-amber-700"],
             ] as const).map(([label,value,color])=><div key={label} className="rounded-lg border border-slate-100 bg-slate-50 p-3">
               <p className="text-xs text-slate-500">{label}</p><p className={"text-xl font-semibold "+color}>{value}</p>
             </div>)}
           </div>
-          <p className="mt-2 text-xs text-slate-500">No identificados: {report.totals.unknown} (incluidos en sobrantes). {session.status === "open" ? "Conciliación en tiempo real por código, sin separar ubicaciones." : "Reporte por ubicación de referencia; los códigos sin ubicación única se muestran aparte."}</p>
+          <p className="mt-2 text-xs text-slate-500">No identificados: {globalTotals.unknown} (incluidos en sobrantes). {session.status === "open" ? "Conciliación en tiempo real por código, sin separar ubicaciones." : "Reporte por ubicación de referencia; los códigos sin ubicación única se muestran aparte."}</p>
         </section>
         {session.status === "open" && <section className={panel}>
           <h2 className="mb-3 text-sm font-semibold text-slate-900">Escaneo continuo</h2>
@@ -151,7 +154,7 @@ export function PhysicalCountView({initialHistory,initialError}:{
             </div>
           </form>
           {last && <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 p-3 text-sm">
-            <div><p className="font-medium text-slate-800">{last.name}</p><p className="text-xs text-slate-500">{last.code} · {LOCATION_LABELS[last.location]} · {date(last.at)}</p></div>
+            <div><p className="font-medium text-slate-800">{last.name}</p><p className="text-xs text-slate-500">{last.code} · {date(last.at)}</p></div>
             <button className={secondary} disabled={busy} onClick={()=>void run(()=>undoPhysicalCount(session.id),"Último escaneo anulado.")}>Deshacer último</button>
           </div>}
           <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -173,7 +176,7 @@ export function PhysicalCountView({initialHistory,initialError}:{
               <div className="min-w-0"><p className="font-medium text-slate-900">{s.name}</p>
                 <p className="break-all font-mono text-xs text-slate-600">{s.code}</p></div>
               <div className="text-right text-xs text-slate-500">
-                <p>{i===0 ? "Más reciente · " : ""}{LOCATION_LABELS[s.location]}</p>
+                <p>{i===0 ? "Más reciente" : ""}{session.status==="closed" ? " · "+LOCATION_LABELS[s.location] : ""}</p>
                 <p>{date(s.at)}{!s.known ? " · No identificado" : ""}</p>
               </div>
             </div>)}
@@ -182,7 +185,7 @@ export function PhysicalCountView({initialHistory,initialError}:{
         </section>
         <section className={panel}>
           <h2 className="text-sm font-semibold text-slate-900">{session.status === "open" ? "Conciliación en tiempo real" : "Reporte final por almacén"}</h2>
-          {session.status === "closed" && <p className="mt-2 text-xs text-slate-500">La ubicación corresponde al sistema, no verifica la ubicación física. Los códigos sin coincidencia única no se asignan arbitrariamente.</p>}
+          {session.status === "closed" && <p className="mt-2 text-xs text-slate-500">La ubicación corresponde al sistema, no verifica la ubicación física. Los indicadores superiores concilian por código; el desglose por almacén puede mostrar diferencias sin resolver si hay códigos sin ubicación única.</p>}
           <div className="my-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
             <input aria-label="Buscar producto" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Buscar SKU, IMEI o producto" className="rounded-lg border border-slate-200 p-2 text-sm" />
             {session.status === "closed" && <select aria-label="Filtrar ubicación" value={area} onChange={e=>setArea(e.target.value as CountLocation|"all")} className="rounded-lg border border-slate-200 p-2 text-sm">
@@ -193,19 +196,19 @@ export function PhysicalCountView({initialHistory,initialError}:{
             </select>
           </div>
           <p className="mb-2 text-xs text-slate-500">Verde: conciliado · Azul: parcial · Ámbar: sobrante · Borde índigo: último escaneo.</p>
-          <div className="max-h-[520px] overflow-auto">
+          <div ref={tableScroll} className="max-h-[520px] overflow-auto">
             <table className="w-full whitespace-nowrap text-left text-xs">
               <thead className="sticky top-0 bg-slate-50 text-slate-600"><tr>{["Producto / código",...(session.status === "closed" ? ["Ubicación"] : []),"Sistema","Físico","Diferencia"].map(h=><th className="p-2 font-semibold" key={h}>{h}</th>)}</tr></thead>
-              <tbody className="divide-y divide-slate-100">{rows.map(r=>{
+              <tbody className="divide-y divide-slate-100">{rows.map((r,i)=>{
                 const diff=r.counted-r.expected;
                 const highlighted=session.status==="open" && r.code===last?.code && r.kind===last?.kind;
                 const color=r.counted===0 ? "" : diff>0 ? "bg-amber-50" : diff===0 ? "bg-emerald-50" : "bg-sky-50";
-                return <tr key={JSON.stringify([r.location,r.kind,r.code])} className={color+(highlighted?" ring-2 ring-inset ring-indigo-500":"")}>
+                return <Fragment key={JSON.stringify([r.location,r.kind,r.code])}>{session.status==="closed" && (i===0 || rows[i-1].location!==r.location) && <tr className="bg-slate-100"><th colSpan={5} className="p-2 text-left font-semibold text-slate-800">{LOCATION_LABELS[r.location]}</th></tr>}<tr className={color+(highlighted?" ring-2 ring-inset ring-indigo-500":"")}>
                   <td className="p-2"><p className="font-medium text-slate-900">{r.name}</p><p className="font-mono text-slate-500">{r.kind.toUpperCase()} · {r.code}{!r.known ? " · No identificado" : ""}</p></td>
                   {session.status === "closed" && <td className="p-2 text-slate-600">{LOCATION_LABELS[r.location]}</td>}
                   <td className="p-2 tabular-nums">{r.expected}</td><td className="p-2 tabular-nums">{r.counted}</td>
                   <td className={"p-2 font-semibold tabular-nums "+(diff<0?"text-red-700":diff>0?"text-amber-700":"text-emerald-700")}>{diff>0?"+":""}{diff}</td>
-                </tr>;
+                </tr></Fragment>;
               })}</tbody>
             </table>
             {!rows.length && <p className="p-5 text-center text-sm text-slate-500">Sin resultados para estos filtros.</p>}
