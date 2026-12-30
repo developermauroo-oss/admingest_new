@@ -42,7 +42,12 @@ export function PhysicalCountView({initialHistory,initialError}:{
     if (filter === "matched" && r.counted !== r.expected) return false;
     if (filter === "unknown" && r.known) return false;
     return [r.code,r.sku,r.name].some(v => v?.toUpperCase().includes(search.trim().toUpperCase()));
-  }).sort((a,b)=>session?.status === "closed" ? COUNT_LOCATIONS.indexOf(a.location)-COUNT_LOCATIONS.indexOf(b.location) : Number(b.code===last?.code && b.kind===last?.kind)-Number(a.code===last?.code && a.kind===last?.kind)),[report,area,filter,search,session?.status,last?.code,last?.kind]);
+  }).sort((a,b)=>{
+    if (session?.status === "closed") return COUNT_LOCATIONS.indexOf(a.location)-COUNT_LOCATIONS.indexOf(b.location);
+    // Pendientes y parciales primero; incidencias después; conciliados al final.
+    const priority = (r: typeof a) => r.counted < r.expected ? 0 : r.counted > r.expected ? 1 : 2;
+    return priority(a)-priority(b);
+  }),[report,area,filter,search,session?.status]);
   const open = history.find(h => h.status === "open");
   useEffect(() => {
     if (session?.status === "open") input.current?.focus();
@@ -195,7 +200,7 @@ export function PhysicalCountView({initialHistory,initialError}:{
               <option value="all">Todos los resultados</option><option value="missing">Faltantes</option><option value="surplus">Sobrantes</option><option value="matched">Conciliados</option><option value="unknown">No identificados</option>
             </select>
           </div>
-          <p className="mb-2 text-xs text-slate-500">Verde: conciliado · Azul: parcial · Ámbar: sobrante · Borde índigo: último escaneo.</p>
+          <p className="mb-2 text-xs text-slate-500">Pendientes primero, conciliados al final. Verde: conciliado · Azul: parcial · Ámbar: sobrante · Borde índigo: último escaneo.</p>
           <div ref={tableScroll} className="max-h-[520px] overflow-auto">
             <table className="w-full whitespace-nowrap text-left text-xs">
               <thead className="sticky top-0 bg-slate-50 text-slate-600"><tr>{["Producto / código",...(session.status === "closed" ? ["Ubicación"] : []),"Sistema","Físico","Diferencia"].map(h=><th className="p-2 font-semibold" key={h}>{h}</th>)}</tr></thead>
