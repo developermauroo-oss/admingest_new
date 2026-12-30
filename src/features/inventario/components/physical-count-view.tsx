@@ -1,11 +1,13 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { COUNT_LOCATIONS, LOCATION_LABELS, reconcileCount, findDuplicateSerial,
-  type CountHeader, type CountSession, type CountLocation, type ScanMode,
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { COUNT_LOCATIONS, LOCATION_LABELS, reconcileCount, findDuplicateSerial, optimisticPhysicalScans, mergePhysicalScans,
+  type CountHeader, type CountSession, type CountLocation, type ScanMode, type PendingPhysicalScan, type CountScan,
 } from "@/features/inventario/domain/physical-count";
-import { startPhysicalCount, getPhysicalCount, scanPhysicalCount, undoPhysicalCount,
+import { startPhysicalCount, getPhysicalCount, syncPhysicalScans, undoPhysicalCount,
   closePhysicalCount, listPhysicalCounts } from "@/features/inventario/server/physical-count";
+
+import { loadPending, storePending, removePending } from "./physical-count-queue";
 
 const primary = "rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50";
 const secondary = "rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50";
@@ -31,11 +33,83 @@ export function PhysicalCountView({initialHistory,initialError}:{
   const input = useRef<HTMLInputElement>(null);
   const tableScroll = useRef<HTMLDivElement>(null);
   const lock = useRef(false);
-  const retry = useRef<{key:string;id:string}|null>(null);
-  const report = useMemo(() => reconcileCount(session?.baseline ?? [],session?.scans ?? [],session?.status === "open"),[session]);
-  const globalTotals = useMemo(() => reconcileCount(session?.baseline ?? [],session?.scans ?? [],true).totals,[session]);
-  const last = session?.scans.filter(s => !s.voidedAt).at(-1);
-  const recentImeis = (session?.scans ?? []).filter(s => !s.voidedAt && s.kind === "imei").slice(-5).reverse();
+  const queueRef = useRef<PendingPhysicalScan[]>([]);
+  const syncLock = useRef(false);
+  const [queue,setQueue] = useState<PendingPhysicalScan[]>([]);
+  const [syncing,setSyncing] = useState(false);
+  const [syncError,setSyncError] = useState<string|null>(null);
+  const [storageError,setStorageError] = useState<string|null>(null);
+  const [retryVersion,setRetryVersion] = useState(0);
+  const sessionId=session?.id;
+  const sessionStatus=session?.status;
+  const updateQueue=useCallback((items:PendingPhysicalScan[])=>{
+    queueRef.current=items; setQueue(items);
+  },[]);
+  const previewScans=useMemo(()=>session ? optimisticPhysicalScans(session,queue) : [],[session,queue]);
+  const savedCount=session?.scans.filter(s=>!s.voidedAt).length??0;
+  const pendingCount=queue.filter(s=>!s.error).length;
+  const rejected=queue.filter(s=>s.error);
+  const blocked=busy || syncing || queue.length>0 || Boolean(storageError);
+  const sync=useCallback(async()=>{
+    if(!sessionId || sessionStatus!=="open" || syncLock.current || lock.current) return;
+    const batch=queueRef.current.filter(s=>!s.error).slice(0,50);
+    if(!batch.length) return;
+    syncLock.current=true; setSyncing(true);
+    try {
+      const result=await syncPhysicalScans(sessionId,batch);
+      if(!result.data){setSyncError(result.error??"No se pudo sincronizar. Reintentando.");return;}
+      const accepted:CountScan[]=[];
+      for(const ack of result.data) if(ack.scan) accepted.push(ack.scan);
+      setSession(prev=>prev?.id===sessionId ? {...prev,scans:mergePhysicalScans(prev.scans,accepted)} : prev);
+      // Retirar solo los IDs confirmados; escaneos agregados durante la petición permanecen en cola.
+      const remaining=[...queueRef.current];
+      for(const ack of result.data){
+        const index=remaining.findIndex(s=>s.id===ack.id);
+        if(index===-1) continue;
+        if(ack.error){
+          const item={...remaining[index],error:ack.error};
+          storePending(sessionId,item); remaining[index]=item;
+          if(ack.error.startsWith("Código ya escaneado")) setDuplicate(item.code);
+        } else {
+          removePending(sessionId,ack.id); remaining.splice(index,1);
+        }
+      }
+      updateQueue(remaining); setSyncError(null); setStorageError(null);
+    } catch {
+      setSyncError("No se pudo completar la sincronización. Los escaneos pendientes se conservan y se reintentarán.");
+    } finally {syncLock.current=false;setSyncing(false);}
+  },[sessionId,sessionStatus,updateQueue]);
+  useEffect(()=>{
+    if(!sessionId || sessionStatus!=="open") return;
+    const timer=window.setInterval(()=>void sync(),750);
+    window.addEventListener("online",sync);
+    return ()=>{window.clearInterval(timer);window.removeEventListener("online",sync);};
+  },[sessionId,sessionStatus,sync,retryVersion]);
+  useEffect(()=>{
+    if(!queue.length) return;
+    const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue="";};
+    window.addEventListener("beforeunload",warn);
+    return ()=>window.removeEventListener("beforeunload",warn);
+  },[queue.length]);
+  function resolveRejected(item:PendingPhysicalScan,retry:boolean){
+    if(!sessionId || syncLock.current || lock.current) return;
+    try{
+      if(retry){
+        const next={...item,mode,error:undefined};
+        storePending(sessionId,next);
+        updateQueue(queueRef.current.map(s=>s.id===item.id?next:s));
+        setRetryVersion(v=>v+1);
+      }else{
+        removePending(sessionId,item.id);
+        updateQueue(queueRef.current.filter(s=>s.id!==item.id));
+      }
+      setStorageError(null); input.current?.focus();
+    }catch{setStorageError("No se pudo actualizar la cola local. Revisa el almacenamiento del navegador.");}
+  }
+  const report = useMemo(() => reconcileCount(session?.baseline ?? [],previewScans,session?.status === "open"),[session,previewScans]);
+  const globalTotals = useMemo(() => reconcileCount(session?.baseline ?? [],previewScans,true).totals,[session]);
+  const last = previewScans.filter(s => !s.voidedAt).at(-1);
+  const recentImeis = previewScans.filter(s => !s.voidedAt && s.kind === "imei").slice(-5).reverse();
   const rows = useMemo(() => report.lines.filter(r => {
     if (session?.status === "closed" && area !== "all" && r.location !== area) return false;
     if (filter === "missing" && r.counted >= r.expected) return false;
@@ -55,52 +129,51 @@ export function PhysicalCountView({initialHistory,initialError}:{
   },[session?.id,session?.status]);
   useEffect(() => { if (session?.status === "open" && last?.id && tableScroll.current) tableScroll.current.scrollTop = 0; },[last?.id,session?.status]);
   function accept(data:CountSession) {
-    setSession(data);
-    setDuplicate(null);
+    // Reabrir la sesión recupera cualquier solicitud persistida antes de una recarga.
+    const stored=loadPending(data.id);
+    const ids=new Set(data.scans.map(s=>s.id));
+    for(const item of stored) if(ids.has(item.id)) removePending(data.id,item.id);
+    updateQueue(stored.filter(s=>!ids.has(s.id)));
+    setSession(data); setDuplicate(null); setStorageError(null); setSyncError(null);
     const header:CountHeader = {id:data.id,status:data.status,created_at:data.created_at,closed_at:data.closed_at};
     setHistory(prev => [header,...prev.filter(h => h.id !== data.id)]
       .sort((a,b)=>b.created_at.localeCompare(a.created_at)));
   }
-  async function run(action:()=>Promise<{data:CountSession|null;error:string|null}>,success:string,clear=false) {
-    if (lock.current) return;
-    lock.current = true; setBusy(true);
-    try {
-      const result = await action();
-      if (!result.data) {
-        if (clear && result.error?.startsWith("Código ya escaneado")) {
-          setDuplicate(code.trim().toUpperCase()); setCode(""); retry.current=null; setNotice(null);
-        } else setNotice({text:result.error ?? "No se pudo completar la operación.",error:true});
-        return;
-      }
-      accept(result.data);
-      if (clear) { setCode(""); retry.current=null; setFilter("all"); setSearch(""); setArea("all"); }
-      if (clear) {
-        const scan=result.data.scans.filter(s=>!s.voidedAt).at(-1);
-        const line=scan && reconcileCount(result.data.baseline,result.data.scans,true).lines.find(r=>
-          r.code===scan.code && r.kind===scan.kind);
-        setNotice({text:!scan?.known ? "Unidad no identificada registrada como incidencia."
-          : line && line.counted>line.expected ? "Unidad registrada. Sobrante respecto al total del sistema."
-          : success,error:!scan?.known || Boolean(line && line.counted>line.expected)});
-      } else setNotice({text:success,error:false});
-    } catch {
-      setNotice({text:"Error de conexión. Reintenta antes de continuar.",error:true});
-    } finally {
-      lock.current=false;setBusy(false);input.current?.focus();
+  async function run(action:()=>Promise<{data:CountSession|null;error:string|null}>,success:string) {
+    if (lock.current || syncLock.current || queueRef.current.length) return;
+    // También comprueba solicitudes persistidas en otra pestaña del mismo navegador.
+    if(sessionId && sessionStatus==="open"){
+      try {
+        const stored=loadPending(sessionId);
+        if(stored.length){updateQueue(stored);setNotice({text:"Sincroniza los escaneos pendientes antes de continuar.",error:true});return;}
+      }catch{setStorageError("No se puede verificar la cola local.");return;}
     }
+    lock.current=true;setBusy(true);
+    try {
+      const result=await action();
+      if(!result.data){setNotice({text:result.error??"No se pudo completar la operación.",error:true});return;}
+      accept(result.data);
+      setNotice({text:success,error:false});
+    }catch{setNotice({text:"No se pudo cargar el conteo o su cola local. Reintenta.",error:true});}
+    finally{lock.current=false;setBusy(false);input.current?.focus();}
   }
   function scan(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!session || session.status !== "open" || !code.trim() || lock.current) return;
+    if(!session || session.status!=="open" || !code.trim() || lock.current) return;
     const normalized=code.trim().toUpperCase();
-    if (findDuplicateSerial(session.scans,normalized)) {
-      setDuplicate(normalized); setNotice(null); setCode(""); retry.current=null;
-      input.current?.focus(); return;
+    if(findDuplicateSerial(optimisticPhysicalScans(session,queueRef.current),normalized) ||
+       queueRef.current.some(s=>!s.error && s.mode==="imei" && s.code===normalized)){
+      setDuplicate(normalized);setNotice(null);setCode("");input.current?.focus();return;
     }
-    setDuplicate(null);
-    const key=JSON.stringify([session.id,mode,normalized]);
-    if (retry.current?.key !== key) retry.current={key,id:crypto.randomUUID()};
-    const request=retry.current.id;
-    void run(()=>scanPhysicalCount(session.id,code,mode,request),"Unidad registrada.",true);
+    const item:PendingPhysicalScan={id:crypto.randomUUID(),code:normalized,mode,at:new Date().toISOString()};
+    try{
+      storePending(session.id,item);
+      updateQueue([...queueRef.current,item]);
+      setStorageError(null);setDuplicate(null);setNotice(null);setCode("");setFilter("all");setSearch("");setArea("all");
+    }catch{
+      setStorageError("No se pudo guardar el escaneo en este navegador. No se contó la unidad; vuelve a intentarlo.");
+    }
+    input.current?.focus();
   }
   async function refreshHistory() {
     if(lock.current) return;
@@ -117,7 +190,7 @@ export function PhysicalCountView({initialHistory,initialError}:{
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><h1 className="text-xl font-semibold text-slate-900">Conteo físico</h1>
         <p className="text-sm text-slate-500">Control de Stock, Devoluciones y Exhibiciones · KIO37</p></div>
-      <button className={primary} disabled={busy} onClick={()=>void run(
+      <button className={primary} disabled={blocked} onClick={()=>void run(
         open ? ()=>getPhysicalCount(open.id) : startPhysicalCount,
         open ? "Conteo retomado." : "Conteo iniciado.")}>
         {open ? "Retomar conteo" : "Nuevo conteo"}</button>
@@ -151,7 +224,22 @@ export function PhysicalCountView({initialHistory,initialError}:{
           <p className="mt-2 text-xs text-slate-500">No identificados: {globalTotals.unknown} (incluidos en sobrantes). {session.status === "open" ? "Conciliación en tiempo real por código, sin separar ubicaciones." : "Reporte por ubicación de referencia; los códigos sin ubicación única se muestran aparte."}</p>
         </section>
         {session.status === "open" && <section className={panel}>
-          <h2 className="mb-3 text-sm font-semibold text-slate-900">Escaneo continuo</h2>
+          <h2 className="mb-3 text-sm font-semibold text-slate-900">Escaneo rápido</h2>
+          <div className="mb-3 grid grid-cols-3 gap-2 text-sm">
+            <div className="rounded-lg bg-slate-50 p-2"><p className="text-xs text-slate-500">Guardados</p><p className="font-semibold text-emerald-700">{savedCount}</p></div>
+            <div className="rounded-lg bg-amber-50 p-2"><p className="text-xs text-slate-500">Por sincronizar</p><p className="font-semibold text-amber-800">{pendingCount}</p></div>
+            <div className="rounded-lg bg-slate-50 p-2"><p className="text-xs text-slate-500">Por revisar</p><p className="font-semibold text-red-700">{rejected.length}</p></div>
+          </div>
+          <p role="status" className="mb-2 text-xs text-slate-600">{syncing?"Sincronizando lote…":pendingCount?"Guardado local. Pendiente de confirmar en servidor.":"Sin escaneos pendientes de enviar."} Los códigos fuera del corte se confirman en el servidor.</p>
+          {(syncError || storageError) && <div role="alert" className="mb-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{storageError??syncError} <button type="button" disabled={syncing} className="underline" onClick={()=>void sync()}>Reintentar sincronización</button></div>}
+          {rejected.length>0 && <div className="mb-3 space-y-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-900">
+            <p className="font-semibold">Escaneos rechazados: no están contabilizados</p>
+            {rejected.map(item=><div key={item.id} className="flex flex-wrap items-center gap-2 border-t border-red-200 pt-2">
+              <span className="font-mono">{item.code}</span><span>{item.error}</span>
+              <button type="button" className="underline" disabled={syncing} onClick={()=>resolveRejected(item,true)}>Reintentar con tipo seleccionado</button>
+              <button type="button" className="underline" disabled={syncing} onClick={()=>resolveRejected(item,false)}>Descartar</button>
+            </div>)}
+          </div>
           <form onSubmit={scan} className="space-y-3">
             <div className="grid gap-3 sm:grid-cols-2">
               <p className="self-center text-xs text-slate-600">Ubicación automática según inventario de referencia. No necesitas seleccionarla.</p>
@@ -163,9 +251,9 @@ export function PhysicalCountView({initialHistory,initialError}:{
             </div>
             <div className="flex gap-2">
               <input ref={input} aria-label="Código IMEI o SKU" value={code} readOnly={busy}
-                onChange={e=>{setCode(e.target.value);retry.current=null;}} maxLength={128} autoComplete="off"
+                onChange={e=>setCode(e.target.value)} maxLength={128} autoComplete="off"
                 placeholder="Escanea el IMEI o SKU y presiona Enter" className="min-w-0 flex-1 rounded-lg border border-indigo-300 px-3 py-3 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-indigo-200" />
-              <button className={primary} disabled={busy || !code.trim()} type="submit">{busy ? "Guardando…" : "Contar +1"}</button>
+              <button className={primary} disabled={busy || !code.trim()} type="submit">Contar +1</button>
             </div>
           </form>
           {duplicate && <div role="alert" className="mt-3 flex items-start justify-between gap-3 rounded-lg border-2 border-red-300 bg-red-50 px-4 py-3 text-red-800">
@@ -173,14 +261,15 @@ export function PhysicalCountView({initialHistory,initialError}:{
             <button type="button" aria-label="Cerrar alerta de duplicado" className="px-2 text-lg leading-none" onClick={()=>{setDuplicate(null);input.current?.focus();}}>×</button>
           </div>}
           {last && <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 p-3 text-sm">
-            <div><p className="font-medium text-slate-800">{last.name}</p><p className="text-xs text-slate-500">{last.code} · {date(last.at)}</p></div>
-            <button className={secondary} disabled={busy} onClick={()=>void run(()=>undoPhysicalCount(session.id),"Último escaneo anulado.")}>Deshacer último</button>
+            <div><p className="font-medium text-slate-800">{last.name}</p><p className="text-xs text-slate-500">{last.code} · {date(last.at)}{queue.some(s=>s.id===last.id) ? " · Por sincronizar" : ""}</p></div>
+            <button className={secondary} disabled={blocked} onClick={()=>void run(()=>undoPhysicalCount(session.id),"Último escaneo anulado.")}>Deshacer último</button>
           </div>}
+          {queue.length>0 && <p className="mt-2 text-xs text-amber-800">Sincroniza o resuelve los pendientes para cerrar o deshacer el conteo.</p>}
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            <button className={secondary} disabled={busy} onClick={()=>setConfirmClose(true)}>Finalizar conteo</button>
+            <button className={secondary} disabled={blocked} onClick={()=>setConfirmClose(true)}>Finalizar conteo</button>
             {confirmClose && <div className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
               ¿Revisaste las tres ubicaciones? El cierre será definitivo.
-              <button className={primary} disabled={busy} onClick={()=>{setConfirmClose(false);void run(()=>closePhysicalCount(session.id),"Conteo cerrado sin modificar el inventario.");}}>Confirmar cierre</button>
+              <button className={primary} disabled={blocked} onClick={()=>{setConfirmClose(false);void run(()=>closePhysicalCount(session.id),"Conteo cerrado sin modificar el inventario.");}}>Confirmar cierre</button>
               <button className={secondary} onClick={()=>setConfirmClose(false)}>Cancelar</button>
             </div>}
           </div>
@@ -196,7 +285,7 @@ export function PhysicalCountView({initialHistory,initialError}:{
                 <p className="break-all font-mono text-xs text-slate-600">{s.code}</p></div>
               <div className="text-right text-xs text-slate-500">
                 <p>{i===0 ? "Más reciente" : ""}{session.status==="closed" ? " · "+LOCATION_LABELS[s.location] : ""}</p>
-                <p>{date(s.at)}{!s.known ? " · No identificado" : ""}</p>
+                <p>{date(s.at)}{queue.some(item=>item.id===s.id) ? " · Por sincronizar" : ""}{!s.known ? " · No identificado" : ""}</p>
               </div>
             </div>)}
             {!recentImeis.length && <p className="py-3 text-sm text-slate-500">Todavía no hay IMEI escaneados.</p>}
@@ -238,9 +327,9 @@ export function PhysicalCountView({initialHistory,initialError}:{
       <aside className={panel+" h-fit"}>
         <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-semibold text-slate-900">Historial</h2>
           <button className="text-xs text-indigo-700 disabled:opacity-50" disabled={busy} onClick={()=>void refreshHistory()}>Actualizar</button></div>
-        <div className="mt-3 space-y-2">{history.map(h=><button key={h.id} disabled={busy}
+        <div className="mt-3 space-y-2">{history.map(h=><button key={h.id} disabled={blocked}
           className={"w-full rounded-lg border p-3 text-left text-xs "+(session?.id===h.id?"border-indigo-400 bg-indigo-50":"border-slate-200 hover:bg-slate-50")}
-          onClick={()=>{setConfirmClose(false);setCode("");retry.current=null;void run(()=>getPhysicalCount(h.id),"Conteo cargado.");}}>
+          onClick={()=>{setConfirmClose(false);setCode("");void run(()=>getPhysicalCount(h.id),"Conteo cargado.");}}>
           <p className="font-semibold text-slate-900">{date(h.created_at)}</p>
           <p className={h.status==="open"?"text-indigo-700":"text-slate-500"}>{h.status==="open"?"Abierto":"Cerrado"} · {h.id.slice(0,8)}</p>
         </button>)}
