@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { reconcileCount, findDuplicateSerial, previewPhysicalScan, optimisticPhysicalScans, mergePhysicalScans, reconcileProducts } from "../src/features/inventario/domain/physical-count.ts";
+import { reconcileCount, findDuplicateSerial, previewPhysicalScan, optimisticPhysicalScans, mergePhysicalScans, reconcileProducts, skuQuantityTarget, validCountQuantity } from "../src/features/inventario/domain/physical-count.ts";
 const e=(code,kind,location,expected)=>({code,sku:code,name:code,kind,location,expected});
 const s=(id,code,kind,location,extra={})=>({id,code,sku:code,name:code,kind,location,known:true,at:"2026-12-27T15:00:00Z",...extra});
 test("SKU repetido suma unidades y no compensa faltantes con sobrantes",()=>{
@@ -76,4 +76,15 @@ test("resumen de SKU repetidos y códigos desconocidos no mezcla variantes",()=>
   assert.equal(rows.length,3);
   assert.equal(rows.find(r=>r.sku==="ACC").counted,2);
   assert.equal(rows.find(r=>r.sku==="ACC").missing,1);
+});
+
+test("modal de cantidad para SKU, no para series y validación de enteros",()=>{
+  const base=[e("SERIAL","imei","stock",1),e("ACC","sku","stock",3),e("ACC","sku","exhibiciones",2)];
+  assert.equal(skuQuantityTarget(base,[],"SERIAL","auto"),null);
+  assert.equal(skuQuantityTarget(base,[],"SERIAL","sku"),null);
+  assert.equal(skuQuantityTarget(base,[]," acc ","auto").expected,5);
+  assert.equal(skuQuantityTarget(base,[],"OTHER","sku").code,"OTHER");
+  assert.equal(skuQuantityTarget(base,[],"OTHER","auto"),null);
+  assert.equal(validCountQuantity("12"),12);
+  for(const invalid of ["0","-1","1.5","1e2","501",""]) assert.equal(validCountQuantity(invalid),null);
 });

@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { COUNT_LOCATIONS, LOCATION_LABELS, reconcileCount, reconcileProducts, findDuplicateSerial, optimisticPhysicalScans, mergePhysicalScans,
+import { COUNT_LOCATIONS, LOCATION_LABELS, reconcileCount, reconcileProducts, skuQuantityTarget, validCountQuantity, MAX_COUNT_QUANTITY, findDuplicateSerial, optimisticPhysicalScans, mergePhysicalScans,
   type CountHeader, type CountSession, type CountLocation, type ScanMode, type PendingPhysicalScan, type CountScan,
 } from "@/features/inventario/domain/physical-count";
 import { startPhysicalCount, getPhysicalCount, syncPhysicalScans, undoPhysicalCount,
@@ -30,6 +30,11 @@ export function PhysicalCountView({initialHistory,initialError}:{
     initialError ? {text:initialError,error:true} : null);
   const [duplicate,setDuplicate] = useState<string|null>(null);
   const [confirmClose,setConfirmClose] = useState(false);
+  const [quantityTarget,setQuantityTarget] = useState<{code:string;name:string;expected:number}|null>(null);
+  const [quantity,setQuantity] = useState("1");
+  const [quantityNotice,setQuantityNotice] = useState<string|null>(null);
+  const quantityDialog=useRef<HTMLDialogElement>(null);
+  const quantityInput=useRef<HTMLInputElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const tableScroll = useRef<HTMLDivElement>(null);
   const lock = useRef(false);
@@ -48,7 +53,7 @@ export function PhysicalCountView({initialHistory,initialError}:{
   const savedCount=session?.scans.filter(s=>!s.voidedAt).length??0;
   const pendingCount=queue.filter(s=>!s.error).length;
   const rejected=queue.filter(s=>s.error);
-  const blocked=busy || syncing || queue.length>0 || Boolean(storageError);
+  const blocked=busy || syncing || queue.length>0 || Boolean(storageError) || Boolean(quantityTarget);
   const sync=useCallback(async()=>{
     if(!sessionId || sessionStatus!=="open" || syncLock.current || lock.current) return;
     const batch=queueRef.current.filter(s=>!s.error).slice(0,50);
@@ -160,24 +165,68 @@ export function PhysicalCountView({initialHistory,initialError}:{
     }catch{setNotice({text:"No se pudo cargar el conteo o su cola local. Reintenta.",error:true});}
     finally{lock.current=false;setBusy(false);input.current?.focus();}
   }
+  useEffect(()=>{
+    if(!quantityTarget) return;
+    const dialog=quantityDialog.current;
+    if(dialog && !dialog.open) dialog.showModal();
+    quantityInput.current?.focus(); quantityInput.current?.select();
+  },[quantityTarget]);
+  function closeQuantity(){
+    quantityDialog.current?.close();setQuantityTarget(null);setQuantityNotice(null);
+    input.current?.focus();
+  }
+  function enqueueUnits(code:string,scanMode:ScanMode,amount:number){
+    if(!session || session.status!=="open" || lock.current) return 0;
+    const added:PendingPhysicalScan[]=[];
+    const at=new Date().toISOString();
+    // En caso de fallo de almacenamiento, las unidades ya persistidas se cuentan
+    // exactamente una vez; el modal conserva la cantidad restante.
+    try{
+      for(let i=0;i<amount;i++){
+        const item:PendingPhysicalScan={id:crypto.randomUUID(),code,mode:scanMode,at};
+        storePending(session.id,item);added.push(item);
+      }
+      setStorageError(null);
+    }catch{
+      setStorageError("Almacenamiento local insuficiente. Se guardaron "+added.length+" de "+amount+" unidades.");
+    }
+    if(added.length){
+      updateQueue([...queueRef.current,...added]);
+      setDuplicate(null);setNotice(null);setFilter("all");setSearch("");setArea("all");setProductSearch("");
+    }
+    return added.length;
+  }
+  function confirmQuantity(event:FormEvent<HTMLFormElement>){
+    event.preventDefault();
+    if(!quantityTarget) return;
+    const amount=validCountQuantity(quantity);
+    if(amount===null){setQuantityNotice("Ingresa una cantidad entera entre 1 y "+MAX_COUNT_QUANTITY+".");return;}
+    const added=enqueueUnits(quantityTarget.code,"sku",amount);
+    if(added===amount){
+      setNotice({text:amount+" unidades agregadas al conteo. Pendientes de sincronización.",error:false});
+      closeQuantity();
+    }else{
+      setQuantity(String(amount-added));
+      setQuantityNotice("Se agregaron "+added+" unidades. Faltan "+(amount-added)+" por guardar; reintenta solo las restantes.");
+      quantityInput.current?.focus();quantityInput.current?.select();
+    }
+  }
   function scan(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const field=input.current;
-    if(!session || session.status!=="open" || !field || !field.value.trim() || lock.current) return;
+    if(!session || session.status!=="open" || !field || !field.value.trim() || lock.current || quantityTarget) return;
     const normalized=field.value.trim().toUpperCase();
-    if(findDuplicateSerial(optimisticPhysicalScans(session,queueRef.current),normalized) ||
+    const currentScans=optimisticPhysicalScans(session,queueRef.current);
+    if(findDuplicateSerial(currentScans,normalized) ||
        queueRef.current.some(s=>!s.error && s.mode==="imei" && s.code===normalized)){
       setDuplicate(normalized);setNotice(null);field.value="";field.focus();return;
     }
-    const item:PendingPhysicalScan={id:crypto.randomUUID(),code:normalized,mode,at:new Date().toISOString()};
-    try{
-      storePending(session.id,item);
-      updateQueue([...queueRef.current,item]);
-      field.value="";setStorageError(null);setDuplicate(null);setNotice(null);setFilter("all");setSearch("");setArea("all");
-    }catch{
-      setStorageError("No se pudo guardar el escaneo en este navegador. No se contó la unidad; vuelve a intentarlo.");
+    const target=skuQuantityTarget(session.baseline,currentScans,normalized,mode);
+    if(target){
+      field.value="";setDuplicate(null);setQuantity("1");setQuantityNotice(null);setQuantityTarget(target);return;
     }
-    input.current?.focus();
+    if(enqueueUnits(normalized,mode,1)===1) field.value="";
+    field.focus();
   }
   async function refreshHistory() {
     if(lock.current) return;
@@ -257,9 +306,36 @@ export function PhysicalCountView({initialHistory,initialError}:{
               <input ref={input} aria-label="Código IMEI o SKU" defaultValue="" readOnly={busy}
                 onKeyDown={e=>{if((e.key==="Enter" || e.key==="Tab") && e.currentTarget.value.trim()){e.preventDefault(); e.currentTarget.form?.requestSubmit();}}} maxLength={128} autoComplete="off"
                 placeholder="Escanea IMEI o SKU · Enter o Tab" className="min-w-0 flex-1 rounded-lg border border-indigo-300 px-3 py-3 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-indigo-200" />
-              <button className={primary} disabled={busy} type="submit">Contar +1</button>
+              <button className={primary} disabled={busy} type="submit">Contar</button>
             </div>
           </form>
+          {quantityTarget && <dialog ref={quantityDialog} aria-labelledby="physical-quantity-title"
+            onCancel={e=>{e.preventDefault();closeQuantity();}}
+            className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-sm rounded-xl border border-slate-200 bg-white p-5 text-slate-900 shadow-2xl backdrop:bg-slate-900/40">
+            <form onSubmit={confirmQuantity} className="space-y-4">
+              <div><h2 id="physical-quantity-title" className="text-base font-semibold">Cantidad física</h2>
+                <p className="mt-1 text-sm font-medium">{quantityTarget.name}</p>
+                <p className="break-all font-mono text-xs text-slate-500">{quantityTarget.code}</p></div>
+              <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-50 p-3 text-sm">
+                <div><p className="text-xs text-slate-500">Sistema</p><p className="font-semibold">{quantityTarget.expected}</p></div>
+                <div><p className="text-xs text-slate-500">Ya contadas</p><p className="font-semibold">{globalReport.lines.filter(r=>r.kind==="sku" && r.code===quantityTarget.code).reduce((sum,r)=>sum+r.counted,0)}</p></div>
+              </div>
+              <label className="block text-sm font-medium">Unidades que deseas agregar
+                <div className="mt-2 flex items-center gap-2">
+                  <button type="button" className={secondary+" min-w-10"} aria-label="Restar una unidad" onClick={()=>setQuantity(q=>String(Math.max(1,(validCountQuantity(q)??1)-1)))}>−</button>
+                  <input ref={quantityInput} type="number" inputMode="numeric" min={1} max={MAX_COUNT_QUANTITY} step={1} value={quantity}
+                    onChange={e=>setQuantity(e.target.value)} className="min-w-0 flex-1 rounded-lg border border-indigo-300 p-2 text-center text-xl font-semibold tabular-nums" required />
+                  <button type="button" className={secondary+" min-w-10"} aria-label="Sumar una unidad" onClick={()=>setQuantity(q=>String(Math.min(MAX_COUNT_QUANTITY,(validCountQuantity(q)??0)+1)))}>+</button>
+                </div>
+              </label>
+              <p className="text-xs text-slate-500">Se sumará esta cantidad al conteo existente. No reemplaza las unidades ya contadas.</p>
+              {quantityNotice && <p role="alert" className="text-xs text-red-700">{quantityNotice}</p>}
+              <div className="flex justify-end gap-2">
+                <button type="button" className={secondary} onClick={closeQuantity}>Cancelar</button>
+                <button type="submit" className={primary} disabled={validCountQuantity(quantity)===null}>Agregar {validCountQuantity(quantity)??""} unidades</button>
+              </div>
+            </form>
+          </dialog>}
           {duplicate && <div role="alert" className="mt-3 flex items-start justify-between gap-3 rounded-lg border-2 border-red-300 bg-red-50 px-4 py-3 text-red-800">
             <div><p className="font-semibold text-sm">Código ya escaneado — duplicado</p><p className="mt-1 break-all font-mono text-xs">{duplicate}</p><p className="mt-1 text-xs">No se agregó ninguna unidad. Continúa con el siguiente equipo.</p></div>
             <button type="button" aria-label="Cerrar alerta de duplicado" className="px-2 text-lg leading-none" onClick={()=>{setDuplicate(null);input.current?.focus();}}>×</button>

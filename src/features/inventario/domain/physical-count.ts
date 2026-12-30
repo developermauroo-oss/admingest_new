@@ -118,3 +118,21 @@ export function reconcileProducts(lines: CountLine[]): ProductCountLine[] {
   return [...products.values()].sort((a,b)=>priority(a)-priority(b) ||
     a.name.localeCompare(b.name,"es") || (a.sku??"").localeCompare(b.sku??""));
 }
+
+export const MAX_COUNT_QUANTITY = 500;
+export function skuQuantityTarget(baseline:CountExpected[], scans:CountScan[], code:string, mode:ScanMode) {
+  const normalized=code.trim().toUpperCase();
+  const entries=baseline.filter(e=>e.code===normalized);
+  if(entries.some(e=>e.kind==="imei") || scans.some(s=>s.kind==="imei" && s.code===normalized)) return null;
+  if(mode==="imei") return null;
+  const sku=entries.find(e=>e.kind==="sku");
+  const known= scans.find(s=>s.kind==="sku" && s.code===normalized && s.known);
+  if(!sku && !known && mode!=="sku") return null;
+  return {code:normalized,name:sku?.name??known?.name??"SKU por verificar",
+    expected:entries.filter(e=>e.kind==="sku").reduce((total,e)=>total+e.expected,0)};
+}
+export function validCountQuantity(value:string):number|null {
+  if(!/^\d+$/.test(value.trim())) return null;
+  const n=Number(value);
+  return Number.isSafeInteger(n) && n>=1 && n<=MAX_COUNT_QUANTITY ? n : null;
+}
