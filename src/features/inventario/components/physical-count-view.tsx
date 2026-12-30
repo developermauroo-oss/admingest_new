@@ -250,7 +250,7 @@ export function PhysicalCountView({initialHistory,initialError}:{
     </div>
     {notice && <div role={notice.error ? "alert" : "status"} className={"rounded-lg border px-4 py-3 text-sm "+
       (notice.error ? "border-amber-200 bg-amber-50 text-amber-900" : "border-emerald-200 bg-emerald-50 text-emerald-800")}>{notice.text}</div>}
-    <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_250px]">
+    <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_330px] 2xl:grid-cols-[minmax(0,1fr)_360px]">
       <div className="min-w-0 space-y-4">
       {!session ? <section className={panel}>
         <h2 className="font-semibold text-slate-900">Inicia un conteo</h2>
