@@ -21,7 +21,6 @@ export function PhysicalCountView({initialHistory,initialError}:{
   const [history,setHistory] = useState(initialHistory);
   const [session,setSession] = useState<CountSession|null>(null);
   const [mode,setMode] = useState<ScanMode>("auto");
-  const [code,setCode] = useState("");
   const [filter,setFilter] = useState<Filter>("all");
   const [area,setArea] = useState<CountLocation|"all">("all");
   const [search,setSearch] = useState("");
@@ -158,17 +157,18 @@ export function PhysicalCountView({initialHistory,initialError}:{
   }
   function scan(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if(!session || session.status!=="open" || !code.trim() || lock.current) return;
-    const normalized=code.trim().toUpperCase();
+    const field=input.current;
+    if(!session || session.status!=="open" || !field || !field.value.trim() || lock.current) return;
+    const normalized=field.value.trim().toUpperCase();
     if(findDuplicateSerial(optimisticPhysicalScans(session,queueRef.current),normalized) ||
        queueRef.current.some(s=>!s.error && s.mode==="imei" && s.code===normalized)){
-      setDuplicate(normalized);setNotice(null);setCode("");input.current?.focus();return;
+      setDuplicate(normalized);setNotice(null);field.value="";field.focus();return;
     }
     const item:PendingPhysicalScan={id:crypto.randomUUID(),code:normalized,mode,at:new Date().toISOString()};
     try{
       storePending(session.id,item);
       updateQueue([...queueRef.current,item]);
-      setStorageError(null);setDuplicate(null);setNotice(null);setCode("");setFilter("all");setSearch("");setArea("all");
+      field.value="";setStorageError(null);setDuplicate(null);setNotice(null);setFilter("all");setSearch("");setArea("all");
     }catch{
       setStorageError("No se pudo guardar el escaneo en este navegador. No se contó la unidad; vuelve a intentarlo.");
     }
@@ -238,7 +238,7 @@ export function PhysicalCountView({initialHistory,initialError}:{
               <button type="button" className="underline" disabled={syncing} onClick={()=>resolveRejected(item,true)}>Reintentar con tipo seleccionado</button>
               <button type="button" className="underline" disabled={syncing} onClick={()=>resolveRejected(item,false)}>Descartar</button>
             </div>)}
-          </div>
+          </div>}
           <form onSubmit={scan} className="space-y-3">
             <div className="grid gap-3 sm:grid-cols-2">
               <p className="self-center text-xs text-slate-600">Ubicación automática según inventario de referencia. No necesitas seleccionarla.</p>
@@ -249,10 +249,10 @@ export function PhysicalCountView({initialHistory,initialError}:{
               </label>
             </div>
             <div className="flex gap-2">
-              <input ref={input} aria-label="Código IMEI o SKU" value={code} readOnly={busy}
-                onChange={e=>setCode(e.target.value)} maxLength={128} autoComplete="off"
-                placeholder="Escanea el IMEI o SKU y presiona Enter" className="min-w-0 flex-1 rounded-lg border border-indigo-300 px-3 py-3 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-indigo-200" />
-              <button className={primary} disabled={busy || !code.trim()} type="submit">Contar +1</button>
+              <input ref={input} aria-label="Código IMEI o SKU" defaultValue="" readOnly={busy}
+                onKeyDown={e=>{if((e.key==="Enter" || e.key==="Tab") && e.currentTarget.value.trim()){e.preventDefault(); e.currentTarget.form?.requestSubmit();}}} maxLength={128} autoComplete="off"
+                placeholder="Escanea IMEI o SKU · Enter o Tab" className="min-w-0 flex-1 rounded-lg border border-indigo-300 px-3 py-3 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-indigo-200" />
+              <button className={primary} disabled={busy} type="submit">Contar +1</button>
             </div>
           </form>
           {duplicate && <div role="alert" className="mt-3 flex items-start justify-between gap-3 rounded-lg border-2 border-red-300 bg-red-50 px-4 py-3 text-red-800">
@@ -325,10 +325,10 @@ export function PhysicalCountView({initialHistory,initialError}:{
       </div>
       <aside className={panel+" h-fit"}>
         <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-semibold text-slate-900">Historial</h2>
-          <button className="text-xs text-indigo-700 disabled:opacity-50" disabled={busy} onClick={()=>void refreshHistory()}>Actualizar</button></div>
+          <button className="text-xs text-indigo-700 disabled:opacity-50" disabled={blocked} onClick={()=>void refreshHistory()}>Actualizar</button></div>
         <div className="mt-3 space-y-2">{history.map(h=><button key={h.id} disabled={blocked}
           className={"w-full rounded-lg border p-3 text-left text-xs "+(session?.id===h.id?"border-indigo-400 bg-indigo-50":"border-slate-200 hover:bg-slate-50")}
-          onClick={()=>{setConfirmClose(false);setCode("");void run(()=>getPhysicalCount(h.id),"Conteo cargado.");}}>
+          onClick={()=>{setConfirmClose(false);if(input.current) input.current.value="";void run(()=>getPhysicalCount(h.id),"Conteo cargado.");}}>
           <p className="font-semibold text-slate-900">{date(h.created_at)}</p>
           <p className={h.status==="open"?"text-indigo-700":"text-slate-500"}>{h.status==="open"?"Abierto":"Cerrado"} · {h.id.slice(0,8)}</p>
         </button>)}
