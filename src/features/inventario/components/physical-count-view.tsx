@@ -39,7 +39,6 @@ export function PhysicalCountView({initialHistory,initialError}:{
   const [syncing,setSyncing] = useState(false);
   const [syncError,setSyncError] = useState<string|null>(null);
   const [storageError,setStorageError] = useState<string|null>(null);
-  const [retryVersion,setRetryVersion] = useState(0);
   const sessionId=session?.id;
   const sessionStatus=session?.status;
   const updateQueue=useCallback((items:PendingPhysicalScan[])=>{
@@ -84,7 +83,7 @@ export function PhysicalCountView({initialHistory,initialError}:{
     const timer=window.setInterval(()=>void sync(),750);
     window.addEventListener("online",sync);
     return ()=>{window.clearInterval(timer);window.removeEventListener("online",sync);};
-  },[sessionId,sessionStatus,sync,retryVersion]);
+  },[sessionId,sessionStatus,sync]);
   useEffect(()=>{
     if(!queue.length) return;
     const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue="";};
@@ -98,7 +97,7 @@ export function PhysicalCountView({initialHistory,initialError}:{
         const next={...item,mode,error:undefined};
         storePending(sessionId,next);
         updateQueue(queueRef.current.map(s=>s.id===item.id?next:s));
-        setRetryVersion(v=>v+1);
+
       }else{
         removePending(sessionId,item.id);
         updateQueue(queueRef.current.filter(s=>s.id!==item.id));
@@ -107,7 +106,7 @@ export function PhysicalCountView({initialHistory,initialError}:{
     }catch{setStorageError("No se pudo actualizar la cola local. Revisa el almacenamiento del navegador.");}
   }
   const report = useMemo(() => reconcileCount(session?.baseline ?? [],previewScans,session?.status === "open"),[session,previewScans]);
-  const globalTotals = useMemo(() => reconcileCount(session?.baseline ?? [],previewScans,true).totals,[session]);
+  const globalTotals = useMemo(() => reconcileCount(session?.baseline ?? [],previewScans,true).totals,[session,previewScans]);
   const last = previewScans.filter(s => !s.voidedAt).at(-1);
   const recentImeis = previewScans.filter(s => !s.voidedAt && s.kind === "imei").slice(-5).reverse();
   const rows = useMemo(() => report.lines.filter(r => {
