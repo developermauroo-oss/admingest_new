@@ -60,3 +60,34 @@ export function findDuplicateSerial(scans: CountScan[], code: string) {
   const normalized = code.trim().toUpperCase();
   return scans.find(s => !s.voidedAt && s.kind === "imei" && s.code.trim().toUpperCase() === normalized);
 }
+
+export type PendingPhysicalScan = {id:string;code:string;mode:ScanMode;at:string;error?:string};
+export type PhysicalScanAck = {id:string;scan:CountScan;error?:never} | {id:string;scan?:never;error:string};
+
+// Solo los códigos reconocidos en el corte se concilian de forma optimista.
+// Los demás esperan la clasificación autoritativa de Supabase.
+export function previewPhysicalScan(baseline: CountExpected[], item: PendingPhysicalScan): CountScan | null {
+  if (item.error) return null;
+  const code=item.code.trim().toUpperCase();
+  const serial=baseline.find(e=>e.kind==="imei" && e.code===code);
+  const entry=serial ?? baseline.find(e=>e.kind==="sku" && e.code===code);
+  if (!entry || (item.mode!=="auto" && item.mode!==entry.kind)) return null;
+  const locations=new Set(baseline.filter(e=>e.kind===entry.kind && e.code===code && e.expected>0).map(e=>e.location));
+  return {id:item.id,code,sku:entry.sku,name:entry.name,kind:entry.kind,known:true,at:item.at,
+    location:locations.size===1 ? [...locations][0] : "sin_ubicacion"};
+}
+export function mergePhysicalScans(saved: CountScan[], incoming: CountScan[]): CountScan[] {
+  const byId=new Map(saved.map(s=>[s.id,s]));
+  for(const scan of incoming) byId.set(scan.id,scan);
+  return [...byId.values()];
+}
+export function optimisticPhysicalScans(session: CountSession, pending: PendingPhysicalScan[]): CountScan[] {
+  const savedIds=new Set(session.scans.map(s=>s.id));
+  const result=[...session.scans];
+  for(const item of pending){
+    if(savedIds.has(item.id)) continue;
+    const scan=previewPhysicalScan(session.baseline,item);
+    if(scan && !(scan.kind==="imei" && findDuplicateSerial(result,scan.code))) result.push(scan);
+  }
+  return result;
+}

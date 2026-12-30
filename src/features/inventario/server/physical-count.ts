@@ -1,7 +1,7 @@
 "use server";
 
 import { createClient } from "@/lib/supabase/server";
-import type { CountHeader, CountSession, ScanMode } from "@/features/inventario/domain/physical-count";
+import type { CountHeader, CountSession, ScanMode, PendingPhysicalScan, PhysicalScanAck } from "@/features/inventario/domain/physical-count";
 
 const messages: Record<string,string> = {
   NO_SNAPSHOT: "No hay un inventario aplicado. Carga el inventario antes de iniciar.",
@@ -19,7 +19,7 @@ const messages: Record<string,string> = {
 function errorText(error: {message:string;code?:string}) {
   if (error.code === "23505") return "Ya tienes un conteo abierto. Retómalo desde el historial.";
   if (error.code === "42P01" || error.code === "PGRST205" || error.code === "PGRST202")
-    return "El módulo requiere el SQL 050/051 en la base de datos de este entorno.";
+    return "El módulo requiere el SQL 050/051/052 en la base de datos de este entorno.";
   return messages[error.message] ?? "No se pudo guardar o consultar el conteo. Verifica la conexión.";
 }
 type Result<T> = {data:T;error:null} | {data:null;error:string};
@@ -60,4 +60,18 @@ export async function closePhysicalCount(id:string): Promise<Result<CountSession
   const {error} = await db.rpc("close_inventory_physical_count",{p_id:id});
   if (error) return {data:null,error:errorText(error)};
   return getPhysicalCount(id);
+}
+
+export async function syncPhysicalScans(id:string, items:PendingPhysicalScan[]): Promise<Result<PhysicalScanAck[]>> {
+  if (!items.length || items.length>50) return {data:null,error:"Lote de escaneos inválido."};
+  const db=await createClient();
+  const {data,error}=await db.rpc("sync_inventory_physical_scans",{
+    p_id:id,p_items:items.map(({id,code,mode})=>({id,code,mode})),
+  });
+  if(error) return {data:null,error:errorText(error)};
+  if(!Array.isArray(data) || data.length!==items.length) return {data:null,error:"Respuesta incompleta. Se reintentará sin duplicar."};
+  const results=data as PhysicalScanAck[];
+  if(new Set(results.map(x=>x.id)).size!==items.length || items.some(x=>!results.some(r=>r.id===x.id && (r.scan?.id===x.id || typeof r.error==="string"))))
+    return {data:null,error:"Respuesta inválida. Se reintentará sin duplicar."};
+  return {data:results.map(r=>r.error ? {id:r.id,error:messages[r.error]??r.error} : r),error:null};
 }
