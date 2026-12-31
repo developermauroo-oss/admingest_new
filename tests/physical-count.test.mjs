@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { reconcileCount, summarizeCountLocations, findDuplicateSerial, previewPhysicalScan, optimisticPhysicalScans, mergePhysicalScans, reconcileProducts, orderProductsByRecentScan, physicalProductKey, matchesProductCountFilter, skuQuantityTarget, validCountQuantity } from "../src/features/inventario/domain/physical-count.ts";
+import { validateCountFinalization, reconcileCount, summarizeCountLocations, findDuplicateSerial, previewPhysicalScan, optimisticPhysicalScans, mergePhysicalScans, reconcileProducts, orderProductsByRecentScan, physicalProductKey, matchesProductCountFilter, skuQuantityTarget, validCountQuantity } from "../src/features/inventario/domain/physical-count.ts";
 const e=(code,kind,location,expected)=>({code,sku:code,name:code,kind,location,expected});
 const s=(id,code,kind,location,extra={})=>({id,code,sku:code,name:code,kind,location,known:true,at:"2026-12-27T15:00:00Z",...extra});
 test("SKU repetido suma unidades y no compensa faltantes con sobrantes",()=>{
@@ -118,4 +118,10 @@ test("resumen por ubicación conserva cantidades y separa códigos sin almacén"
   assert.deepEqual(rows.map(r=>[r.location,r.expected,r.counted,r.missing,r.surplus]),[
     ["stock",4,1,3,0],["devoluciones",2,0,2,0],["exhibiciones",1,1,0,0],["sin_ubicacion",0,1,0,1]]);
   assert.equal(summarizeCountLocations([]).length,3);
+});
+
+test("finalización requiere nombres y observaciones no vacías",()=>{
+  assert.equal(validateCountFinalization({responsible_name:"A",supervisor_name:"B",observations:"  "}),null);
+  assert.equal(validateCountFinalization({responsible_name:"",supervisor_name:"B",observations:"OK"}),null);
+  assert.deepEqual(validateCountFinalization({responsible_name:" A ",supervisor_name:" B ",observations:" Sin incidencias "}),{responsible_name:"A",supervisor_name:"B",observations:"Sin incidencias"});
 });

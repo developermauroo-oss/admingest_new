@@ -13,9 +13,12 @@ export type CountScan = {
   id: string; code: string; sku: string | null; name: string; kind: ScanKind;
   location: CountLocation; known: boolean; at: string; voidedAt?: string;
 };
+export type CountFinalization = {responsible_name:string;supervisor_name:string;observations:string;finalized_at:string;finalized_by:string};
+export type CountFinalizationInput = Pick<CountFinalization,"responsible_name"|"supervisor_name"|"observations">;
 export type CountHeader = {
   id: string; created_at: string; closed_at: string | null;
   status: "open" | "closed";
+  finalization?: CountFinalization | null;
 };
 export type CountSession = CountHeader & {
   snapshot_id: string; baseline: CountExpected[]; scans: CountScan[];
@@ -175,4 +178,10 @@ export function summarizeCountLocations(lines:CountLine[]) {
     }),{expected:0,counted:0,matched:0,missing:0,surplus:0});
     return {location,...totals};
   }).filter(row=>row.location!=="sin_ubicacion" || row.expected>0 || row.counted>0);
+}
+
+export function validateCountFinalization(input:CountFinalizationInput):CountFinalizationInput|null {
+  const responsible_name=input.responsible_name.trim(),supervisor_name=input.supervisor_name.trim(),observations=input.observations.trim();
+  return responsible_name.length>0 && responsible_name.length<=160 && supervisor_name.length>0 && supervisor_name.length<=160 && observations.length>0 && observations.length<=8000
+    ? {responsible_name,supervisor_name,observations} : null;
 }

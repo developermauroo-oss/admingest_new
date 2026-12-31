@@ -1,11 +1,11 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { COUNT_LOCATIONS, LOCATION_LABELS, reconcileCount, summarizeCountLocations, reconcileProducts, orderProductsByRecentScan, physicalProductKey, previewPhysicalScan, matchesProductCountFilter, skuQuantityTarget, validCountQuantity, MAX_COUNT_QUANTITY, findDuplicateSerial, optimisticPhysicalScans, mergePhysicalScans,
+import { COUNT_LOCATIONS, LOCATION_LABELS, validateCountFinalization, reconcileCount, summarizeCountLocations, reconcileProducts, orderProductsByRecentScan, physicalProductKey, previewPhysicalScan, matchesProductCountFilter, skuQuantityTarget, validCountQuantity, MAX_COUNT_QUANTITY, findDuplicateSerial, optimisticPhysicalScans, mergePhysicalScans,
   type ProductCountFilter, type ScanKind, type CountHeader, type CountSession, type CountLocation, type ScanMode, type PendingPhysicalScan, type CountScan,
 } from "@/features/inventario/domain/physical-count";
 import { startPhysicalCount, getPhysicalCount, syncPhysicalScans, undoPhysicalCount,
-  closePhysicalCount, listPhysicalCounts } from "@/features/inventario/server/physical-count";
+  closePhysicalCount, finalizePhysicalCount, listPhysicalCounts } from "@/features/inventario/server/physical-count";
 
 import { loadPending, storePending, removePending } from "./physical-count-queue";
 
@@ -54,6 +54,11 @@ export function PhysicalCountView({initialHistory,initialError}:{
     initialError ? {text:initialError,error:true} : null);
   const [duplicate,setDuplicate] = useState<string|null>(null);
   const [confirmClose,setConfirmClose] = useState(false);
+  const [responsible,setResponsible] = useState("");
+  const [supervisor,setSupervisor] = useState("");
+  const [observations,setObservations] = useState("");
+  const [pdfBusy,setPdfBusy] = useState(false);
+  const finalFields=validateCountFinalization({responsible_name:responsible,supervisor_name:supervisor,observations});
   const [quantityTarget,setQuantityTarget] = useState<{code:string;name:string;expected:number}|null>(null);
   const [quantity,setQuantity] = useState("1");
   const [quantityNotice,setQuantityNotice] = useState<string|null>(null);
@@ -201,8 +206,9 @@ export function PhysicalCountView({initialHistory,initialError}:{
       for(const timer of flashTimers.current.values()) clearTimeout(timer);
       flashTimers.current.clear();localPreviewIds.current.clear();setProductFlash({});
     }
+    if(sessionId!==data.id || data.finalization){setResponsible("");setSupervisor("");setObservations("");}
     setSession(data); setDuplicate(null); setStorageError(null); setSyncError(null);
-    const header:CountHeader = {id:data.id,status:data.status,created_at:data.created_at,closed_at:data.closed_at};
+    const header:CountHeader = {id:data.id,status:data.status,created_at:data.created_at,closed_at:data.closed_at,finalization:data.finalization};
     setHistory(prev => [header,...prev.filter(h => h.id !== data.id)]
       .sort((a,b)=>b.created_at.localeCompare(a.created_at)));
   }
@@ -322,7 +328,7 @@ export function PhysicalCountView({initialHistory,initialError}:{
       </section> : <>
         <section className={panel}>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div><p className="text-sm font-semibold text-slate-900">{session.status === "open" ? "Conteo abierto" : "Conteo cerrado"}</p>
+            <div><p className="text-sm font-semibold text-slate-900">{session.status === "open" ? "Conteo abierto" : session.finalization ? "Inventario finalizado" : "Pendiente de finalización"}</p>
               <p className="text-xs text-slate-500">Corte: {date(session.created_at)} · {session.id.slice(0,8)}</p></div>
             <span className="text-sm font-semibold text-indigo-700">{progress}% conciliado</span>
           </div>
@@ -340,6 +346,34 @@ export function PhysicalCountView({initialHistory,initialError}:{
           </div>
           <p className="mt-2 text-xs text-slate-500">No identificados: {globalTotals.unknown} (incluidos en sobrantes). {session.status === "open" ? "Conciliación en tiempo real por código, sin separar ubicaciones." : "Reporte por ubicación de referencia; los códigos sin ubicación única se muestran aparte."}</p>
         </section>
+        {session.status === "closed" && <section className={panel}>
+          <h2 className="text-sm font-semibold text-slate-900">{session.finalization?"Constancia de inventario":"Finalización administrativa"}</h2>
+          {session.finalization ? <div className="mt-3 space-y-3">
+            <div className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">Inventario finalizado el {date(session.finalization.finalized_at)}.</div>
+            <div className="grid gap-2 sm:grid-cols-2 text-sm"><div><p className="text-xs text-slate-500">Encargado del conteo</p><p className="font-medium">{session.finalization.responsible_name}</p></div>
+              <div><p className="text-xs text-slate-500">Supervisor</p><p className="font-medium">{session.finalization.supervisor_name}</p></div></div>
+            <div><p className="text-xs text-slate-500">Observaciones</p><p className="whitespace-pre-wrap break-words text-sm">{session.finalization.observations}</p></div>
+            <button className={primary} disabled={pdfBusy} onClick={async()=>{
+              setPdfBusy(true);
+              try{const {downloadPhysicalCountPdf}=await import("@/features/inventario/domain/physical-count-pdf");await downloadPhysicalCountPdf(session);}
+              catch{setNotice({text:"No se pudo generar la constancia PDF. Reintenta.",error:true});}
+              finally{setPdfBusy(false);}
+            }}>{pdfBusy?"Generando PDF…":"Descargar constancia PDF"}</button>
+          </div> : <form className="mt-3 space-y-3" onSubmit={e=>{
+            e.preventDefault();
+            if(!finalFields || blocked)return;
+            void run(()=>finalizePhysicalCount(session.id,finalFields),"Inventario finalizado. Constancia PDF disponible.");
+          }}>
+            <p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-900">El conteo físico está cerrado. Completa los tres campos para finalizar el inventario, incluso si no existen diferencias.</p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="space-y-1 text-xs font-medium text-slate-700">Nombre del encargado del conteo<input required maxLength={160} value={responsible} onChange={e=>setResponsible(e.target.value)} className="block w-full rounded-lg border border-slate-200 p-2 text-sm" placeholder="Nombres y apellidos" /></label>
+              <label className="space-y-1 text-xs font-medium text-slate-700">Nombre del supervisor<input required maxLength={160} value={supervisor} onChange={e=>setSupervisor(e.target.value)} className="block w-full rounded-lg border border-slate-200 p-2 text-sm" placeholder="Nombres y apellidos" /></label>
+            </div>
+            <label className="block space-y-1 text-xs font-medium text-slate-700">Observaciones obligatorias<textarea required maxLength={8000} rows={4} value={observations} onChange={e=>setObservations(e.target.value)} className="block w-full rounded-lg border border-slate-200 p-2 text-sm" placeholder="Explica las diferencias o confirma que no hubo incidencias." /></label>
+            <button className={primary} type="submit" disabled={blocked || !finalFields}>Finalizar inventario y habilitar PDF</button>
+            <p className="text-xs text-slate-500">La finalización es definitiva y no ajusta el stock.</p>
+          </form>}
+        </section>}
         {session.status === "open" && <section className={panel}>
           <h2 className="mb-3 text-sm font-semibold text-slate-900">Escaneo rápido</h2>
           <div className="mb-3 grid grid-cols-3 gap-2 text-sm">
@@ -410,10 +444,10 @@ export function PhysicalCountView({initialHistory,initialError}:{
           </div>}
           {queue.length>0 && <p className="mt-2 text-xs text-amber-800">Sincroniza o resuelve los pendientes para cerrar o deshacer el conteo.</p>}
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            <button className={secondary} disabled={blocked} onClick={()=>setConfirmClose(true)}>Finalizar conteo</button>
+            <button className={secondary} disabled={blocked} onClick={()=>setConfirmClose(true)}>Cerrar conteo físico</button>
             {confirmClose && <div className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
-              ¿Revisaste las tres ubicaciones? El cierre será definitivo.
-              <button className={primary} disabled={blocked} onClick={()=>{setConfirmClose(false);void run(()=>closePhysicalCount(session.id),"Conteo cerrado sin modificar el inventario.");}}>Confirmar cierre</button>
+              ¿Revisaste las tres ubicaciones? Se congelarán los escaneos; podrás finalizar con observaciones después.
+              <button className={primary} disabled={blocked} onClick={()=>{setConfirmClose(false);void run(()=>closePhysicalCount(session.id),"Conteo cerrado. Pendiente de finalización administrativa.");}}>Confirmar cierre</button>
               <button className={secondary} onClick={()=>setConfirmClose(false)}>Cancelar</button>
             </div>}
           </div>
@@ -513,7 +547,7 @@ export function PhysicalCountView({initialHistory,initialError}:{
           className={"w-full rounded-lg border p-3 text-left text-xs "+(session?.id===h.id?"border-indigo-400 bg-indigo-50":"border-slate-200 hover:bg-slate-50")}
           onClick={()=>{setConfirmClose(false);if(input.current) input.current.value="";void run(()=>getPhysicalCount(h.id),"Conteo cargado.");}}>
           <p className="font-semibold text-slate-900">{date(h.created_at)}</p>
-          <p className={h.status==="open"?"text-indigo-700":"text-slate-500"}>{h.status==="open"?"Abierto":"Cerrado"} · {h.id.slice(0,8)}</p>
+          <p className={h.status==="open"?"text-indigo-700":h.finalization?"text-emerald-700":"text-amber-700"}>{h.status==="open"?"Abierto":h.finalization?"Finalizado":"Pendiente de finalización"} · {h.id.slice(0,8)}</p>
         </button>)}
         {!history.length && <p className="text-sm text-slate-500">Sin conteos anteriores.</p>}</div>
       </section>
