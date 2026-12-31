@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { reconcileCount, findDuplicateSerial, previewPhysicalScan, optimisticPhysicalScans, mergePhysicalScans, reconcileProducts, orderProductsByRecentScan, physicalProductKey, matchesProductCountFilter, skuQuantityTarget, validCountQuantity } from "../src/features/inventario/domain/physical-count.ts";
+import { reconcileCount, summarizeCountLocations, findDuplicateSerial, previewPhysicalScan, optimisticPhysicalScans, mergePhysicalScans, reconcileProducts, orderProductsByRecentScan, physicalProductKey, matchesProductCountFilter, skuQuantityTarget, validCountQuantity } from "../src/features/inventario/domain/physical-count.ts";
 const e=(code,kind,location,expected)=>({code,sku:code,name:code,kind,location,expected});
 const s=(id,code,kind,location,extra={})=>({id,code,sku:code,name:code,kind,location,known:true,at:"2026-12-27T15:00:00Z",...extra});
 test("SKU repetido suma unidades y no compensa faltantes con sobrantes",()=>{
@@ -109,4 +109,13 @@ test("orden reciente conserva conciliados al final e ignora anulaciones",()=>{
   const rows=orderProductsByRecentScan(reconcileProducts(reconcileCount(base,scans,true).lines),scans);
   assert.deepEqual(rows.map(r=>r.sku),["B","A","D","C"]);
   assert.equal(rows[0].key,physicalProductKey(scans[4]));
+});
+
+test("resumen por ubicación conserva cantidades y separa códigos sin almacén",()=>{
+  const base=[e("A","sku","stock",4),e("I","imei","exhibiciones",1),e("B","sku","devoluciones",2)];
+  const scans=[s("1","A","sku","stock"),s("2","I","imei","exhibiciones"),s("3","X","imei","sin_ubicacion",{known:false,sku:null}),s("4","B","sku","devoluciones",{voidedAt:"2026-12-30"})];
+  const rows=summarizeCountLocations(reconcileCount(base,scans).lines);
+  assert.deepEqual(rows.map(r=>[r.location,r.expected,r.counted,r.missing,r.surplus]),[
+    ["stock",4,1,3,0],["devoluciones",2,0,2,0],["exhibiciones",1,1,0,0],["sin_ubicacion",0,1,0,1]]);
+  assert.equal(summarizeCountLocations([]).length,3);
 });

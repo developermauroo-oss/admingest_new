@@ -163,3 +163,16 @@ export function orderProductsByRecentScan(rows:ProductCountLine[], scans:CountSc
     (recency.get(b.key)??-1)-(recency.get(a.key)??-1) ||
     a.name.localeCompare(b.name,"es") || (a.sku??"").localeCompare(b.sku??""));
 }
+
+export function summarizeCountLocations(lines:CountLine[]) {
+  return COUNT_LOCATIONS.map(location=>{
+    const totals=lines.filter(row=>row.location===location).reduce((acc,row)=>({
+      expected:acc.expected+row.expected,
+      counted:acc.counted+row.counted,
+      matched:acc.matched+Math.min(row.expected,row.counted),
+      missing:acc.missing+Math.max(row.expected-row.counted,0),
+      surplus:acc.surplus+Math.max(row.counted-row.expected,0),
+    }),{expected:0,counted:0,matched:0,missing:0,surplus:0});
+    return {location,...totals};
+  }).filter(row=>row.location!=="sin_ubicacion" || row.expected>0 || row.counted>0);
+}

@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { COUNT_LOCATIONS, LOCATION_LABELS, reconcileCount, reconcileProducts, orderProductsByRecentScan, physicalProductKey, previewPhysicalScan, matchesProductCountFilter, skuQuantityTarget, validCountQuantity, MAX_COUNT_QUANTITY, findDuplicateSerial, optimisticPhysicalScans, mergePhysicalScans,
+import { COUNT_LOCATIONS, LOCATION_LABELS, reconcileCount, summarizeCountLocations, reconcileProducts, orderProductsByRecentScan, physicalProductKey, previewPhysicalScan, matchesProductCountFilter, skuQuantityTarget, validCountQuantity, MAX_COUNT_QUANTITY, findDuplicateSerial, optimisticPhysicalScans, mergePhysicalScans,
   type ProductCountFilter, type ScanKind, type CountHeader, type CountSession, type CountLocation, type ScanMode, type PendingPhysicalScan, type CountScan,
 } from "@/features/inventario/domain/physical-count";
 import { startPhysicalCount, getPhysicalCount, syncPhysicalScans, undoPhysicalCount,
@@ -136,8 +136,10 @@ export function PhysicalCountView({initialHistory,initialError}:{
       setStorageError(null); input.current?.focus();
     }catch{setStorageError("No se pudo actualizar la cola local. Revisa el almacenamiento del navegador.");}
   }
-  const report = useMemo(() => reconcileCount(session?.baseline ?? [],previewScans,session?.status === "open"),[session,previewScans]);
+  const locationReport = useMemo(() => reconcileCount(session?.baseline ?? [],previewScans),[session,previewScans]);
+  const locationRows = useMemo(()=>summarizeCountLocations(locationReport.lines),[locationReport]);
   const globalReport = useMemo(() => reconcileCount(session?.baseline ?? [],previewScans,true),[session,previewScans]);
+  const report = sessionStatus==="open" ? globalReport : locationReport;
   const globalTotals = globalReport.totals;
   const allProductRows = useMemo(()=>{
     const products=reconcileProducts(globalReport.lines);
@@ -509,6 +511,33 @@ export function PhysicalCountView({initialHistory,initialError}:{
             </div>)}
             {!recentImeis.length && <p className="py-3 text-sm text-slate-500">Todavía no hay IMEI escaneados.</p>}
           </div>
+        </section>}
+        {session && <section className={panel}>
+          <h2 className="text-sm font-semibold text-slate-900">Cantidad por almacén</h2>
+          <p className="mt-1 text-xs text-slate-500">Avance según ubicación registrada en el sistema.</p>
+          <div className="mt-3 space-y-3">
+            {locationRows.map(r=>{
+              const progress=r.expected?Math.round(r.matched/r.expected*100):0;
+              const complete=r.expected>0 && r.missing===0 && r.surplus===0;
+              const tone=r.surplus>0?"bg-amber-500":complete?"bg-emerald-500":"bg-indigo-500";
+              return <div key={r.location} className="rounded-lg border border-slate-100 bg-slate-50 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-sm font-semibold text-slate-800">{LOCATION_LABELS[r.location]}</p>
+                  <span className="text-xs font-semibold tabular-nums text-slate-600">{r.expected?progress+"%":"Sin referencia"}</span>
+                </div>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <div><p className="text-xs text-slate-500">Sistema</p><p className="text-lg font-semibold tabular-nums text-slate-900">{r.expected}</p></div>
+                  <div><p className="text-xs text-slate-500">Contadas</p><p className="text-lg font-semibold tabular-nums text-indigo-700">{r.counted}</p></div>
+                </div>
+                <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-200"><div className={"h-full "+tone} style={{width:progress+"%"}} /></div>
+                <div className="mt-2 flex justify-between gap-2 text-xs">
+                  <span className={r.missing?"text-red-700":"text-slate-500"}>Faltan: {r.missing}</span>
+                  <span className={r.surplus?"text-amber-700":"text-slate-500"}>Sobran: {r.surplus}</span>
+                </div>
+              </div>;
+            })}
+          </div>
+          <p className="mt-3 text-xs text-slate-500">Incluye escaneos pendientes de sincronizar. La ubicación automática no acredita dónde se encontró físicamente la unidad.</p>
         </section>}
       </aside>
     </div>
