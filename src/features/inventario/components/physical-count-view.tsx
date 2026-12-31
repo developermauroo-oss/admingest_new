@@ -48,8 +48,6 @@ export function PhysicalCountView({initialHistory,initialError}:{
   const [detailSearch,setDetailSearch] = useState("");
   const [detailKind,setDetailKind] = useState<ScanKind|"all">("all");
   const [detailStatus,setDetailStatus] = useState<"missing"|"surplus"|"all">("missing");
-  const detailDialog=useRef<HTMLDialogElement>(null);
-  const detailInput=useRef<HTMLInputElement>(null);
   const [search,setSearch] = useState("");
   const [busy,setBusy] = useState(false);
   const [notice,setNotice] = useState<{text:string;error:boolean}|null>(
@@ -153,17 +151,14 @@ export function PhysicalCountView({initialHistory,initialError}:{
     const query=detailSearch.trim().toUpperCase();
     return [r.name,r.sku??"",r.code].some(value=>value.toUpperCase().includes(query));
   }).sort((a,b)=>a.name.localeCompare(b.name,"es") || a.code.localeCompare(b.code)),[locationReport,detailLocation,detailStatus,detailKind,detailSearch]);
-  useEffect(()=>{
-    if(!detailLocation) return;
-    if(detailDialog.current && !detailDialog.current.open) detailDialog.current.showModal();
-    detailInput.current?.focus();
-  },[detailLocation]);
   function openLocationDetail(location:CountLocation){
+    if(detailLocation===location){closeLocationDetail();return;}
     setDetailSearch("");setDetailKind("all");setDetailStatus(location==="sin_ubicacion"?"surplus":"missing");setDetailLocation(location);
+    if(sessionStatus==="open") input.current?.focus({preventScroll:true});
   }
   function closeLocationDetail(){
-    detailDialog.current?.close();setDetailLocation(null);
-    if(sessionStatus==="open") input.current?.focus();
+    setDetailLocation(null);
+    if(sessionStatus==="open") input.current?.focus({preventScroll:true});
   }
   const globalReport = useMemo(() => reconcileCount(session?.baseline ?? [],previewScans,true),[session,previewScans]);
   const report = sessionStatus==="open" ? globalReport : locationReport;
@@ -319,7 +314,7 @@ export function PhysicalCountView({initialHistory,initialError}:{
     </div>
     {notice && <div role={notice.error ? "alert" : "status"} className={"rounded-lg border px-4 py-3 text-sm "+
       (notice.error ? "border-amber-200 bg-amber-50 text-amber-900" : "border-emerald-200 bg-emerald-50 text-emerald-800")}>{notice.text}</div>}
-    <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_330px] 2xl:grid-cols-[minmax(0,1fr)_360px]">
+    <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_410px] 2xl:grid-cols-[minmax(0,1fr)_440px]">
       <div className="min-w-0 space-y-4">
       {!session ? <section className={panel}>
         <h2 className="font-semibold text-slate-900">Inicia un conteo</h2>
@@ -548,7 +543,7 @@ export function PhysicalCountView({initialHistory,initialError}:{
               const complete=r.expected>0 && r.missing===0 && r.surplus===0;
               const tone=r.surplus>0?"bg-amber-500":complete?"bg-emerald-500":"bg-indigo-500";
               return <button key={r.location} type="button" onClick={()=>openLocationDetail(r.location)}
-                aria-label={"Ver detalle de "+LOCATION_LABELS[r.location]} className="block w-full rounded-lg border border-slate-100 bg-slate-50 p-3 text-left transition hover:border-indigo-300 hover:bg-indigo-50/40 focus-visible:outline-2 focus-visible:outline-indigo-500">
+                aria-label={"Ver detalle de "+LOCATION_LABELS[r.location]} aria-expanded={detailLocation===r.location} aria-controls={detailLocation===r.location?"location-detail-list":undefined} className={"block w-full rounded-lg border p-3 text-left transition hover:border-indigo-300 hover:bg-indigo-50/40 focus-visible:outline-2 focus-visible:outline-indigo-500 "+(detailLocation===r.location?"border-indigo-400 bg-indigo-50":"border-slate-100 bg-slate-50")}>
                 <span className="flex items-center justify-between gap-2">
                   <span className="text-sm font-semibold text-slate-800">{LOCATION_LABELS[r.location]}</span>
                   <span className="text-xs font-semibold tabular-nums text-slate-600">{r.expected?progress+"%":"Sin referencia"}</span>
@@ -562,55 +557,49 @@ export function PhysicalCountView({initialHistory,initialError}:{
                   <span className={r.missing?"text-red-700":"text-slate-500"}>Faltan: {r.missing}</span>
                   <span className={r.surplus?"text-amber-700":"text-slate-500"}>Sobran: {r.surplus}</span>
                 </span>
-                <span className="mt-2 block text-xs font-semibold text-indigo-700">{r.location==="sin_ubicacion"?"Ver incidencias":"Ver faltantes y detalle"} →</span>
+                <span className="mt-2 block text-xs font-semibold text-indigo-700">{detailLocation===r.location?"Ocultar detalle":r.location==="sin_ubicacion"?"Ver incidencias":"Ver faltantes y detalle"}</span>
               </button>;
             })}
           </div>
           <p className="mt-3 text-xs text-slate-500">Incluye escaneos pendientes de sincronizar. La ubicación automática no acredita dónde se encontró físicamente la unidad.</p>
         </section>}
-      </aside>
-    </div>
-    {session && detailLocation && <dialog ref={detailDialog} aria-labelledby="location-detail-title"
-      onCancel={e=>{e.preventDefault();closeLocationDetail();}}
-      className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-3xl overflow-hidden rounded-xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-900/40">
-      <div className="flex max-h-[85vh] flex-col">
-        <div className="border-b border-slate-200 p-4">
-          <div className="flex items-start justify-between gap-3">
-            <div><h2 id="location-detail-title" className="text-base font-semibold">{LOCATION_LABELS[detailLocation]} · Detalle de conteo</h2>
-              <p className="mt-1 text-xs text-slate-500">Ubicación de referencia del sistema. Busca las unidades pendientes en físico.</p></div>
-            <button type="button" className={secondary} aria-label="Cerrar detalle de almacén" onClick={closeLocationDetail}>Cerrar</button>
+        {session && detailLocation && <section id="location-detail-list" aria-labelledby="location-detail-title" className={panel+" min-w-0"}>
+          <div className="flex items-start justify-between gap-2">
+            <div><h2 id="location-detail-title" className="text-sm font-semibold text-slate-900">{LOCATION_LABELS[detailLocation]} · Detalle</h2>
+              <p className="mt-1 text-xs text-slate-500">Busca las unidades pendientes en físico. La lista se actualiza con cada escaneo.</p></div>
+            <button type="button" className={secondary+" shrink-0"} aria-label="Ocultar detalle de almacén" onClick={closeLocationDetail}>Ocultar</button>
           </div>
-          <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div className="mt-3 grid grid-cols-2 gap-2">
             {([["Sistema",detailTotals?.expected??0,"text-slate-900"],["Contadas",detailTotals?.counted??0,"text-indigo-700"],["Faltantes",detailTotals?.missing??0,"text-red-700"],["Sobrantes",detailTotals?.surplus??0,"text-amber-700"]] as const).map(([label,value,color])=>
               <div key={label} className="rounded-lg bg-slate-50 p-2"><p className="text-xs text-slate-500">{label}</p><p className={"text-lg font-semibold tabular-nums "+color}>{value}</p></div>)}
           </div>
-          <div className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_150px_140px]">
-            <input ref={detailInput} value={detailSearch} onChange={e=>setDetailSearch(e.target.value)} placeholder="Buscar producto, IMEI o SKU" aria-label="Buscar en almacén" className="min-w-0 rounded-lg border border-slate-200 p-2 text-sm" />
-            <select aria-label="Estado del detalle" value={detailStatus} onChange={e=>setDetailStatus(e.target.value as "missing"|"surplus"|"all")} className="rounded-lg border border-slate-200 p-2 text-sm">
-              <option value="missing">Faltantes</option><option value="surplus">Sobrantes</option><option value="all">Todos</option>
-            </select>
-            <select aria-label="Tipo de código en almacén" value={detailKind} onChange={e=>setDetailKind(e.target.value as ScanKind|"all")} className="rounded-lg border border-slate-200 p-2 text-sm">
-              <option value="all">Todos los tipos</option><option value="imei">IMEI / Serie</option><option value="sku">SKU</option>
-            </select>
+          <div className="mt-3 space-y-2">
+            <input value={detailSearch} onChange={e=>setDetailSearch(e.target.value)} placeholder="Buscar producto, IMEI o SKU" aria-label="Buscar en almacén" className="w-full min-w-0 rounded-lg border border-slate-200 p-2 text-sm" />
+            <div className="grid grid-cols-2 gap-2">
+              <select aria-label="Estado del detalle" value={detailStatus} onChange={e=>setDetailStatus(e.target.value as "missing"|"surplus"|"all")} className="min-w-0 rounded-lg border border-slate-200 p-2 text-sm">
+                <option value="missing">Faltantes</option><option value="surplus">Sobrantes</option><option value="all">Todos</option>
+              </select>
+              <select aria-label="Tipo de código en almacén" value={detailKind} onChange={e=>setDetailKind(e.target.value as ScanKind|"all")} className="min-w-0 rounded-lg border border-slate-200 p-2 text-sm">
+                <option value="all">Todos los tipos</option><option value="imei">IMEI / Serie</option><option value="sku">SKU</option>
+              </select>
+            </div>
+            {sessionStatus==="open" && <button type="button" className={primary+" w-full"} onClick={()=>input.current?.focus({preventScroll:true})}>Volver a escanear</button>}
           </div>
-        </div>
-        <div className="min-h-0 flex-1 overflow-auto p-4">
-          <table className="w-full text-left text-xs">
-            <thead className="sticky top-0 bg-slate-50 text-slate-600"><tr>{["Producto / código","Sistema","Contadas","Faltan","Sobran"].map(h=><th key={h} className="p-2 font-semibold">{h}</th>)}</tr></thead>
-            <tbody className="divide-y divide-slate-100">{detailRows.map(r=><tr key={JSON.stringify([r.kind,r.code])} className={r.counted>r.expected?"bg-amber-50":r.counted===r.expected?"bg-emerald-50":""}>
-              <td className="min-w-[160px] p-2"><p className="font-medium">{r.name}</p><p className="break-all font-mono text-slate-600">{r.kind.toUpperCase()} · {r.code}</p>{r.kind==="imei" && r.sku && <p className="text-slate-500">SKU: {r.sku}</p>}</td>
-              <td className="p-2 tabular-nums">{r.expected}</td><td className="p-2 tabular-nums">{r.counted}</td>
-              <td className="p-2 font-semibold tabular-nums text-red-700">{Math.max(r.expected-r.counted,0)}</td>
-              <td className="p-2 tabular-nums text-amber-700">{Math.max(r.counted-r.expected,0)}</td>
-            </tr>)}</tbody>
-          </table>
-          {!detailRows.length && <p className="py-8 text-center text-sm text-slate-500">{detailStatus==="missing" && detailTotals?.missing===0?"No hay unidades faltantes en este almacén.":"Sin resultados para estos filtros."}</p>}
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 p-4">
-          <p className="text-xs text-slate-600">{detailRows.length} códigos visibles · {detailRows.reduce((sum,r)=>sum+Math.max(r.expected-r.counted,0),0)} unidades faltantes</p>
-          <button type="button" className={primary} onClick={closeLocationDetail}>{sessionStatus==="open"?"Volver a escanear":"Cerrar detalle"}</button>
-        </div>
-      </div>
-    </dialog>}
+          <div className="mt-3 max-h-[500px] overflow-auto divide-y divide-slate-100 rounded-lg border border-slate-100">
+            {detailRows.map(r=><div key={JSON.stringify([r.kind,r.code])} className={"space-y-1 p-2 "+(r.counted>r.expected?"bg-amber-50":r.counted===r.expected?"bg-emerald-50":"")}>
+              <div className="flex items-start justify-between gap-2"><p className="min-w-0 break-words text-xs font-semibold text-slate-900">{r.name}</p>
+                {r.expected>r.counted && <span className="shrink-0 rounded bg-red-50 px-2 py-1 text-xs font-semibold text-red-700">Faltan {r.expected-r.counted}</span>}
+                {r.counted>r.expected && <span className="shrink-0 rounded bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-800">Sobran {r.counted-r.expected}</span>}
+              </div>
+              <p className="break-all font-mono text-xs text-slate-600">{r.kind.toUpperCase()} · {r.code}</p>
+              {r.kind==="imei" && r.sku && <p className="break-all text-xs text-slate-500">SKU: {r.sku}</p>}
+              <p className="text-xs tabular-nums text-slate-500">Sistema: {r.expected} · Contadas: {r.counted}</p>
+            </div>)}
+            {!detailRows.length && <p className="p-4 text-center text-xs text-slate-500">{detailStatus==="missing" && detailTotals?.missing===0?"No hay unidades faltantes en este almacén.":"Sin resultados para estos filtros."}</p>}
+          </div>
+          <p className="mt-2 text-xs text-slate-600">{detailRows.length} códigos visibles · {detailRows.reduce((sum,r)=>sum+Math.max(r.expected-r.counted,0),0)} unidades faltantes</p>
+        </section>}
+      </aside>
+    </div>
   </div>;
 }
