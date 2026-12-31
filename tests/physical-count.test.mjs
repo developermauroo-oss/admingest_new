@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { reconcileCount, findDuplicateSerial, previewPhysicalScan, optimisticPhysicalScans, mergePhysicalScans, reconcileProducts, skuQuantityTarget, validCountQuantity } from "../src/features/inventario/domain/physical-count.ts";
+import { reconcileCount, findDuplicateSerial, previewPhysicalScan, optimisticPhysicalScans, mergePhysicalScans, reconcileProducts, matchesProductCountFilter, skuQuantityTarget, validCountQuantity } from "../src/features/inventario/domain/physical-count.ts";
 const e=(code,kind,location,expected)=>({code,sku:code,name:code,kind,location,expected});
 const s=(id,code,kind,location,extra={})=>({id,code,sku:code,name:code,kind,location,known:true,at:"2026-12-27T15:00:00Z",...extra});
 test("SKU repetido suma unidades y no compensa faltantes con sobrantes",()=>{
@@ -87,4 +87,18 @@ test("modal de cantidad para SKU, no para series y validación de enteros",()=>{
   assert.equal(skuQuantityTarget(base,[],"OTHER","auto"),null);
   assert.equal(validCountQuantity("12"),12);
   for(const invalid of ["0","-1","1.5","1e2","501",""]) assert.equal(validCountQuantity(invalid),null);
+});
+
+test("filtros agrupados distinguen tipos y estados sin ocultar diferencias de identidad",()=>{
+  const base=[{...e("A1","imei","stock",1),sku:"A"}, {...e("A2","imei","stock",1),sku:"A"},e("B","sku","stock",3),e("C","sku","stock",1),e("D","sku","stock",1)];
+  const scans=[s("1","A1","imei","stock",{sku:"A"}),s("2","EXTRA","imei","sin_ubicacion",{sku:"A"}),s("3","B","sku","stock"),s("4","C","sku","stock"),s("5","X","imei","sin_ubicacion",{sku:null,known:false})];
+  const rows=reconcileProducts(reconcileCount(base,scans,true).lines);
+  const filter=(status,kind="all")=>rows.filter(r=>matchesProductCountFilter(r,status,kind)).map(r=>r.sku);
+  assert.deepEqual(filter("pending"),["D"]);
+  assert.deepEqual(filter("partial"),["B"]);
+  assert.deepEqual(filter("matched"),["C"]);
+  assert.deepEqual(filter("missing","imei"),["A"]);
+  assert.ok(filter("surplus").includes("A"));
+  assert.ok(filter("unknown").includes(null));
+  assert.deepEqual(filter("matched","imei"),[]);
 });

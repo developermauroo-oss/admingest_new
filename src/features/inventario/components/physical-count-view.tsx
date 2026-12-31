@@ -1,8 +1,8 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { COUNT_LOCATIONS, LOCATION_LABELS, reconcileCount, reconcileProducts, skuQuantityTarget, validCountQuantity, MAX_COUNT_QUANTITY, findDuplicateSerial, optimisticPhysicalScans, mergePhysicalScans,
-  type CountHeader, type CountSession, type CountLocation, type ScanMode, type PendingPhysicalScan, type CountScan,
+import { COUNT_LOCATIONS, LOCATION_LABELS, reconcileCount, reconcileProducts, matchesProductCountFilter, skuQuantityTarget, validCountQuantity, MAX_COUNT_QUANTITY, findDuplicateSerial, optimisticPhysicalScans, mergePhysicalScans,
+  type ProductCountFilter, type ScanKind, type CountHeader, type CountSession, type CountLocation, type ScanMode, type PendingPhysicalScan, type CountScan,
 } from "@/features/inventario/domain/physical-count";
 import { startPhysicalCount, getPhysicalCount, syncPhysicalScans, undoPhysicalCount,
   closePhysicalCount, listPhysicalCounts } from "@/features/inventario/server/physical-count";
@@ -23,6 +23,8 @@ export function PhysicalCountView({initialHistory,initialError}:{
   const [mode,setMode] = useState<ScanMode>("auto");
   const [filter,setFilter] = useState<Filter>("all");
   const [productSearch,setProductSearch] = useState("");
+  const [productStatus,setProductStatus] = useState<ProductCountFilter>("all");
+  const [productKind,setProductKind] = useState<ScanKind|"all">("all");
   const [area,setArea] = useState<CountLocation|"all">("all");
   const [search,setSearch] = useState("");
   const [busy,setBusy] = useState(false);
@@ -113,9 +115,11 @@ export function PhysicalCountView({initialHistory,initialError}:{
   const report = useMemo(() => reconcileCount(session?.baseline ?? [],previewScans,session?.status === "open"),[session,previewScans]);
   const globalReport = useMemo(() => reconcileCount(session?.baseline ?? [],previewScans,true),[session,previewScans]);
   const globalTotals = globalReport.totals;
-  const productRows = useMemo(()=>reconcileProducts(globalReport.lines).filter(row=>
+  const allProductRows = useMemo(()=>reconcileProducts(globalReport.lines),[globalReport]);
+  const productRows = useMemo(()=>allProductRows.filter(row=>
+    matchesProductCountFilter(row,productStatus,productKind) &&
     [row.name,row.sku??""].some(value=>value.toUpperCase().includes(productSearch.trim().toUpperCase()))
-  ),[globalReport,productSearch]);
+  ),[allProductRows,productSearch,productStatus,productKind]);
   const last = previewScans.filter(s => !s.voidedAt).at(-1);
   const recentImeis = previewScans.filter(s => !s.voidedAt && s.kind === "imei").slice(-5).reverse();
   const rows = useMemo(() => report.lines.filter(r => {
@@ -192,7 +196,7 @@ export function PhysicalCountView({initialHistory,initialError}:{
     }
     if(added.length){
       updateQueue([...queueRef.current,...added]);
-      setDuplicate(null);setNotice(null);setFilter("all");setSearch("");setArea("all");setProductSearch("");
+      setDuplicate(null);setNotice(null);setFilter("all");setSearch("");setArea("all");
     }
     return added.length;
   }
@@ -358,10 +362,29 @@ export function PhysicalCountView({initialHistory,initialError}:{
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div><h2 className="text-sm font-semibold text-slate-900">Conciliación por producto</h2>
               <p className="mt-1 text-xs text-slate-500">Una fila por SKU y variante · todas las ubicaciones · avance por unidades.</p></div>
-            <span className="text-xs font-medium text-slate-600">{productRows.length} productos</span>
+            <span className="text-xs font-medium text-slate-600">{productRows.length} de {allProductRows.length} productos</span>
           </div>
-          <input aria-label="Buscar producto agrupado" value={productSearch} onChange={e=>setProductSearch(e.target.value)}
-            placeholder="Buscar modelo, color, capacidad o SKU" className="my-3 w-full rounded-lg border border-slate-200 p-2 text-sm" />
+          <div className="my-3 space-y-2">
+            <input aria-label="Buscar producto agrupado" value={productSearch} onChange={e=>setProductSearch(e.target.value)}
+              placeholder="Buscar modelo, color, capacidad o SKU" className="w-full rounded-lg border border-slate-200 p-2 text-sm" />
+            <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+              <select aria-label="Estado de conciliación por producto" value={productStatus} onChange={e=>setProductStatus(e.target.value as ProductCountFilter)} className="min-w-0 rounded-lg border border-slate-200 p-2 text-sm">
+                <option value="all">Todos los estados</option>
+                <option value="pending">Sin contar</option>
+                <option value="partial">Parcialmente contados</option>
+                <option value="missing">Con faltantes</option>
+                <option value="matched">Conciliados</option>
+                <option value="surplus">Con sobrantes</option>
+                <option value="unknown">No identificados</option>
+              </select>
+              <select aria-label="Tipo de producto" value={productKind} onChange={e=>setProductKind(e.target.value as ScanKind|"all")} className="min-w-0 rounded-lg border border-slate-200 p-2 text-sm">
+                <option value="all">Todos los tipos</option>
+                <option value="imei">Seriados (IMEI)</option>
+                <option value="sku">No seriados (SKU)</option>
+              </select>
+              <button type="button" className={secondary} onClick={()=>{setProductSearch("");setProductStatus("all");setProductKind("all");}}>Limpiar</button>
+            </div>
+          </div>
           <div className="max-h-[420px] overflow-auto">
             <table className="w-full text-left text-xs">
               <thead className="sticky top-0 bg-slate-50 text-slate-600"><tr>

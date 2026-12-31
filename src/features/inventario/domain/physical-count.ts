@@ -94,7 +94,7 @@ export function optimisticPhysicalScans(session: CountSession, pending: PendingP
 
 export type ProductCountLine = {
   key: string; sku: string | null; name: string; expected: number; counted: number;
-  matched: number; missing: number; surplus: number; known: boolean;
+  matched: number; missing: number; surplus: number; known: boolean; kinds: ScanKind[];
 };
 
 // Agrupar por SKU exacto (variante), sin compensar IMEI faltantes con series sobrantes.
@@ -105,8 +105,9 @@ export function reconcileProducts(lines: CountLine[]): ProductCountLine[] {
       ? JSON.stringify(["sku",line.sku])
       : JSON.stringify(["unknown",line.kind,line.code]);
     const row = products.get(key) ?? {
-      key,sku:line.sku,name:line.name,expected:0,counted:0,matched:0,missing:0,surplus:0,known:line.known,
+      key,sku:line.sku,name:line.name,expected:0,counted:0,matched:0,missing:0,surplus:0,known:line.known,kinds:[],
     };
+    if(!row.kinds.includes(line.kind)) row.kinds.push(line.kind);
     row.expected += line.expected;
     row.counted += line.counted;
     row.matched += Math.min(line.expected,line.counted);
@@ -135,4 +136,18 @@ export function validCountQuantity(value:string):number|null {
   if(!/^\d+$/.test(value.trim())) return null;
   const n=Number(value);
   return Number.isSafeInteger(n) && n>=1 && n<=MAX_COUNT_QUANTITY ? n : null;
+}
+
+export type ProductCountFilter = "all" | "pending" | "partial" | "missing" | "matched" | "surplus" | "unknown";
+export function matchesProductCountFilter(row:ProductCountLine, status:ProductCountFilter, kind:ScanKind|"all"):boolean {
+  if(kind!=="all" && !row.kinds.includes(kind)) return false;
+  switch(status){
+    case "pending": return row.expected>0 && row.counted===0;
+    case "partial": return row.matched>0 && row.missing>0 && row.surplus===0;
+    case "missing": return row.missing>0;
+    case "matched": return row.expected>0 && row.missing===0 && row.surplus===0;
+    case "surplus": return row.surplus>0;
+    case "unknown": return !row.known;
+    default: return true;
+  }
 }
