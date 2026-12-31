@@ -101,9 +101,7 @@ export type ProductCountLine = {
 export function reconcileProducts(lines: CountLine[]): ProductCountLine[] {
   const products = new Map<string, ProductCountLine>();
   for (const line of lines) {
-    const key = line.known && line.sku
-      ? JSON.stringify(["sku",line.sku])
-      : JSON.stringify(["unknown",line.kind,line.code]);
+    const key = physicalProductKey(line);
     const row = products.get(key) ?? {
       key,sku:line.sku,name:line.name,expected:0,counted:0,matched:0,missing:0,surplus:0,known:line.known,kinds:[],
     };
@@ -150,4 +148,18 @@ export function matchesProductCountFilter(row:ProductCountLine, status:ProductCo
     case "unknown": return !row.known;
     default: return true;
   }
+}
+
+export function physicalProductKey(item:Pick<CountLine,"sku"|"known"|"kind"|"code">):string {
+  return item.known && item.sku ? JSON.stringify(["sku",item.sku]) : JSON.stringify(["unknown",item.kind,item.code]);
+}
+
+// Prioridad de conciliación intacta; dentro de cada bloque, últimas lecturas primero.
+export function orderProductsByRecentScan(rows:ProductCountLine[], scans:CountScan[]):ProductCountLine[] {
+  const recency=new Map<string,number>();
+  scans.forEach((scan,index)=>{if(!scan.voidedAt) recency.set(physicalProductKey(scan),index);});
+  const priority=(row:ProductCountLine)=>row.surplus>0?1:row.missing>0?0:2;
+  return [...rows].sort((a,b)=>priority(a)-priority(b) ||
+    (recency.get(b.key)??-1)-(recency.get(a.key)??-1) ||
+    a.name.localeCompare(b.name,"es") || (a.sku??"").localeCompare(b.sku??""));
 }

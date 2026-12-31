@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { reconcileCount, findDuplicateSerial, previewPhysicalScan, optimisticPhysicalScans, mergePhysicalScans, reconcileProducts, matchesProductCountFilter, skuQuantityTarget, validCountQuantity } from "../src/features/inventario/domain/physical-count.ts";
+import { reconcileCount, findDuplicateSerial, previewPhysicalScan, optimisticPhysicalScans, mergePhysicalScans, reconcileProducts, orderProductsByRecentScan, physicalProductKey, matchesProductCountFilter, skuQuantityTarget, validCountQuantity } from "../src/features/inventario/domain/physical-count.ts";
 const e=(code,kind,location,expected)=>({code,sku:code,name:code,kind,location,expected});
 const s=(id,code,kind,location,extra={})=>({id,code,sku:code,name:code,kind,location,known:true,at:"2026-12-27T15:00:00Z",...extra});
 test("SKU repetido suma unidades y no compensa faltantes con sobrantes",()=>{
@@ -101,4 +101,12 @@ test("filtros agrupados distinguen tipos y estados sin ocultar diferencias de id
   assert.ok(filter("surplus").includes("A"));
   assert.ok(filter("unknown").includes(null));
   assert.deepEqual(filter("matched","imei"),[]);
+});
+
+test("orden reciente conserva conciliados al final e ignora anulaciones",()=>{
+  const base=[e("A","sku","stock",3),e("B","sku","stock",3),e("C","sku","stock",1),e("D","sku","stock",3)];
+  const scans=[s("1","B","sku","stock"),s("2","A","sku","stock"),s("3","C","sku","stock"),s("4","D","sku","stock",{voidedAt:"2026-12-30"}),s("5","B","sku","stock")];
+  const rows=orderProductsByRecentScan(reconcileProducts(reconcileCount(base,scans,true).lines),scans);
+  assert.deepEqual(rows.map(r=>r.sku),["B","A","D","C"]);
+  assert.equal(rows[0].key,physicalProductKey(scans[4]));
 });

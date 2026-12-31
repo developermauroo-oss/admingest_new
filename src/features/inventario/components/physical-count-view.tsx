@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { COUNT_LOCATIONS, LOCATION_LABELS, reconcileCount, reconcileProducts, matchesProductCountFilter, skuQuantityTarget, validCountQuantity, MAX_COUNT_QUANTITY, findDuplicateSerial, optimisticPhysicalScans, mergePhysicalScans,
+import { COUNT_LOCATIONS, LOCATION_LABELS, reconcileCount, reconcileProducts, orderProductsByRecentScan, physicalProductKey, previewPhysicalScan, matchesProductCountFilter, skuQuantityTarget, validCountQuantity, MAX_COUNT_QUANTITY, findDuplicateSerial, optimisticPhysicalScans, mergePhysicalScans,
   type ProductCountFilter, type ScanKind, type CountHeader, type CountSession, type CountLocation, type ScanMode, type PendingPhysicalScan, type CountScan,
 } from "@/features/inventario/domain/physical-count";
 import { startPhysicalCount, getPhysicalCount, syncPhysicalScans, undoPhysicalCount,
@@ -25,6 +25,24 @@ export function PhysicalCountView({initialHistory,initialError}:{
   const [productSearch,setProductSearch] = useState("");
   const [productStatus,setProductStatus] = useState<ProductCountFilter>("all");
   const [productKind,setProductKind] = useState<ScanKind|"all">("all");
+  const [productFlash,setProductFlash] = useState<Record<string,number>>({});
+  const flashTimers=useRef(new Map<string,ReturnType<typeof setTimeout>>());
+  const localPreviewIds=useRef(new Set<string>());
+  const flashSequence=useRef(0);
+  const flashProduct=useCallback((key:string)=>{
+    const previous=flashTimers.current.get(key);
+    if(previous) clearTimeout(previous);
+    const token=++flashSequence.current;
+    setProductFlash(current=>({...current,[key]:token}));
+    flashTimers.current.set(key,setTimeout(()=>{
+      flashTimers.current.delete(key);
+      setProductFlash(current=>{if(current[key]!==token)return current;const next={...current};delete next[key];return next;});
+    },1800));
+  },[]);
+  useEffect(()=>{
+    const timers=flashTimers.current;
+    return ()=>{for(const timer of timers.values()) clearTimeout(timer);timers.clear();};
+  },[]);
   const [area,setArea] = useState<CountLocation|"all">("all");
   const [search,setSearch] = useState("");
   const [busy,setBusy] = useState(false);
@@ -65,7 +83,13 @@ export function PhysicalCountView({initialHistory,initialError}:{
       const result=await syncPhysicalScans(sessionId,batch);
       if(!result.data){setSyncError(result.error??"No se pudo sincronizar. Reintentando.");return;}
       const accepted:CountScan[]=[];
-      for(const ack of result.data) if(ack.scan) accepted.push(ack.scan);
+      for(const ack of result.data){
+        if(ack.scan){
+          accepted.push(ack.scan);
+          if(!localPreviewIds.current.has(ack.id) && !ack.scan.voidedAt) flashProduct(physicalProductKey(ack.scan));
+        }
+        localPreviewIds.current.delete(ack.id);
+      }
       setSession(prev=>prev?.id===sessionId ? {...prev,scans:mergePhysicalScans(prev.scans,accepted)} : prev);
       // Retirar solo los IDs confirmados; escaneos agregados durante la petición permanecen en cola.
       const remaining=[...queueRef.current];
@@ -84,7 +108,7 @@ export function PhysicalCountView({initialHistory,initialError}:{
     } catch {
       setSyncError("No se pudo completar la sincronización. Los escaneos pendientes se conservan y se reintentarán.");
     } finally {syncLock.current=false;setSyncing(false);}
-  },[sessionId,sessionStatus,updateQueue]);
+  },[sessionId,sessionStatus,updateQueue,flashProduct]);
   useEffect(()=>{
     if(!sessionId || sessionStatus!=="open") return;
     const timer=window.setInterval(()=>void sync(),750);
@@ -115,7 +139,10 @@ export function PhysicalCountView({initialHistory,initialError}:{
   const report = useMemo(() => reconcileCount(session?.baseline ?? [],previewScans,session?.status === "open"),[session,previewScans]);
   const globalReport = useMemo(() => reconcileCount(session?.baseline ?? [],previewScans,true),[session,previewScans]);
   const globalTotals = globalReport.totals;
-  const allProductRows = useMemo(()=>reconcileProducts(globalReport.lines),[globalReport]);
+  const allProductRows = useMemo(()=>{
+    const products=reconcileProducts(globalReport.lines);
+    return sessionStatus==="open" ? orderProductsByRecentScan(products,previewScans) : products;
+  },[globalReport,previewScans,sessionStatus]);
   const productRows = useMemo(()=>allProductRows.filter(row=>
     matchesProductCountFilter(row,productStatus,productKind) &&
     [row.name,row.sku??""].some(value=>value.toUpperCase().includes(productSearch.trim().toUpperCase()))
@@ -146,6 +173,10 @@ export function PhysicalCountView({initialHistory,initialError}:{
     const ids=new Set(data.scans.map(s=>s.id));
     for(const item of stored) if(ids.has(item.id)) removePending(data.id,item.id);
     updateQueue(stored.filter(s=>!ids.has(s.id)));
+    if(sessionId!==data.id || data.status!=="open"){
+      for(const timer of flashTimers.current.values()) clearTimeout(timer);
+      flashTimers.current.clear();localPreviewIds.current.clear();setProductFlash({});
+    }
     setSession(data); setDuplicate(null); setStorageError(null); setSyncError(null);
     const header:CountHeader = {id:data.id,status:data.status,created_at:data.created_at,closed_at:data.closed_at};
     setHistory(prev => [header,...prev.filter(h => h.id !== data.id)]
@@ -196,6 +227,11 @@ export function PhysicalCountView({initialHistory,initialError}:{
     }
     if(added.length){
       updateQueue([...queueRef.current,...added]);
+      const preview=previewPhysicalScan(session.baseline,added[0]);
+      if(preview){
+        for(const item of added) localPreviewIds.current.add(item.id);
+        flashProduct(physicalProductKey(preview));
+      }
       setDuplicate(null);setNotice(null);setFilter("all");setSearch("");setArea("all");
     }
     return added.length;
@@ -395,8 +431,9 @@ export function PhysicalCountView({initialHistory,initialError}:{
                 const complete=r.expected>0 && r.missing===0 && r.surplus===0;
                 const color=r.surplus>0?"bg-amber-50":complete?"bg-emerald-50":r.counted>0?"bg-sky-50":"";
                 const bar=r.surplus>0?"bg-amber-500":complete?"bg-emerald-500":"bg-sky-500";
-                return <tr key={r.key} className={color}>
-                  <td className="min-w-[180px] p-2"><p className="font-medium text-slate-900">{r.name}</p>
+                const flashing=session.status==="open" && Boolean(productFlash[r.key]);
+                return <tr key={r.key} className={"transition-colors duration-500 "+(flashing?"bg-indigo-100 ring-2 ring-inset ring-indigo-400":color)}>
+                  <td className="min-w-[180px] p-2"><p className="font-medium text-slate-900">{r.name}{flashing && <span className="ml-2 inline-block rounded bg-indigo-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">Escaneado</span>}</p>
                     <p className="break-all font-mono text-slate-500">{r.sku??"Sin SKU"}{!r.known?" · No identificado":""}</p></td>
                   <td className="p-2 tabular-nums">{r.expected}</td>
                   <td className="p-2 font-semibold tabular-nums">{r.counted}</td>
@@ -409,7 +446,7 @@ export function PhysicalCountView({initialHistory,initialError}:{
             </table>
             {!productRows.length && <p className="p-4 text-center text-sm text-slate-500">Sin productos para mostrar.</p>}
           </div>
-          <p className="mt-2 text-xs text-slate-500">Verde: conciliado · Azul: parcial · Ámbar: sobrantes. Los conciliados pasan al final. El avance exige los IMEI correctos, no solo igual cantidad.</p>
+          <p className="mt-2 text-xs text-slate-500">Verde: conciliado · Azul: parcial · Ámbar: sobrantes. Últimas lecturas primero dentro de cada estado; los conciliados permanecen al final. Destello índigo temporal al escanear. El avance exige los IMEI correctos.</p>
         </section>
         <section className={panel}>
           <h2 className="text-sm font-semibold text-slate-900">{session.status === "open" ? "Conciliación unitaria por IMEI / SKU" : "Reporte final por almacén"}</h2>
